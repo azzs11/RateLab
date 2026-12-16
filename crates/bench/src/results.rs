@@ -4,7 +4,9 @@
 use crate::local::{AccuracyRow, FairnessRow, LatencyRow, SuiteSize, ThroughputRow, TimerInfo};
 use crate::machine::Machine;
 use crate::memory::MemoryRow;
-use crate::strategies::{ConvergenceRow, Network, OutageRow, SkewRow, StrategyRow, StrategySize};
+use crate::strategies::{
+    ConvergenceRow, CrashRow, Network, OutageRow, PartitionRow, SkewRow, StrategyRow, StrategySize,
+};
 use anyhow::Context;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -64,6 +66,12 @@ pub struct StrategyResults {
     pub skew: Vec<SkewRow>,
     /// Store outage experiment.
     pub outage: Vec<OutageRow>,
+    /// Network partition experiment (absent in older files).
+    #[serde(default)]
+    pub partition: Vec<PartitionRow>,
+    /// Node crash experiment (absent in older files).
+    #[serde(default)]
+    pub crash: Vec<CrashRow>,
     /// Traffic shift experiment.
     pub convergence: Vec<ConvergenceRow>,
 }

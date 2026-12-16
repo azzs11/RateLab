@@ -199,6 +199,10 @@ fn run_strategies(quick: bool, out: &std::path::Path) -> anyhow::Result<()> {
     let skew = strategies::skew(&size);
     step("outage");
     let outage = strategies::outage(&size);
+    step("partition");
+    let partition = strategies::partition(&size);
+    step("crash");
+    let crash = strategies::crash(&size);
     step("convergence");
     let convergence = strategies::convergence(&size);
     write_json(
@@ -213,6 +217,8 @@ fn run_strategies(quick: bool, out: &std::path::Path) -> anyhow::Result<()> {
             matrix,
             skew,
             outage,
+            partition,
+            crash,
             convergence,
         },
     )?;

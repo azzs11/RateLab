@@ -1,12 +1,12 @@
 //! Property-based tests of the coordination strategies: random cluster sizes, network
-//! delays, jitter, clock skew, outages and traffic skew, with shrinking. The global
+//! delays, jitter, clock skew, outages, partitions, crashes and traffic skew, with shrinking. The global
 //! budget must hold whatever the network does.
 
 use proptest::prelude::*;
 use proptest::strategy::Strategy as _;
 use ratelab::strategies::Strategy;
 use ratelab::{FailurePolicy, Nanos, RateLimitConfig};
-use sim::cluster::{ClusterConfig, place, run_cluster};
+use sim::cluster::{ClusterConfig, Crash, Partition, place, run_cluster};
 use std::time::Duration;
 
 const SECS: u64 = 3;
@@ -22,6 +22,10 @@ struct Net {
     skew_ms: Vec<i64>,
     outage: Option<(u64, u64)>,
     hot: Option<u64>,
+    /// (node, from ms, length ms)
+    partition: Option<(usize, u64, u64)>,
+    /// (node, at ms, down for ms)
+    crash: Option<(usize, u64, Option<u64>)>,
     seed: u64,
 }
 
@@ -34,10 +38,12 @@ fn net() -> impl proptest::strategy::Strategy<Value = Net> {
         prop::collection::vec(-50i64..50, 0..8),
         prop::option::of((0u64..SECS * 1_000, 1u64..1_500)),
         prop::option::of(50u64..100),
+        prop::option::of((0usize..8, 0u64..SECS * 1_000, 1u64..1_500)),
+        prop::option::of((0usize..8, 0u64..SECS * 1_000, prop::option::of(1u64..1_500))),
         any::<u64>(),
     )
         .prop_map(
-            |(nodes, delay_us, jitter_us, timeout_ms, skew_ms, outage, hot, seed)| Net {
+            |(
                 nodes,
                 delay_us,
                 jitter_us,
@@ -45,7 +51,22 @@ fn net() -> impl proptest::strategy::Strategy<Value = Net> {
                 skew_ms,
                 outage,
                 hot,
+                partition,
+                crash,
                 seed,
+            )| {
+                Net {
+                    nodes,
+                    delay_us,
+                    jitter_us,
+                    timeout_ms,
+                    skew_ms,
+                    outage,
+                    hot,
+                    partition,
+                    crash,
+                    seed,
+                }
             },
         )
 }
@@ -60,6 +81,21 @@ fn config(n: &Net) -> ClusterConfig {
         let ms = 1_000_000;
         (Nanos(start * ms), Nanos((start + len) * ms))
     });
+    let ms = 1_000_000;
+    if let Some((node, from, len)) = n.partition {
+        c.partitions = vec![Partition {
+            nodes: vec![node % n.nodes],
+            from: Nanos(from * ms),
+            to: Nanos((from + len) * ms),
+        }];
+    }
+    if let Some((node, at, down)) = n.crash {
+        c.crashes = vec![Crash {
+            node: node % n.nodes,
+            at: Nanos(at * ms),
+            restart: down.map(|d| Nanos((at + d) * ms)),
+        }];
+    }
     c.seed = n.seed;
     c
 }

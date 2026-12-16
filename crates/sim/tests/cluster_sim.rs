@@ -1,9 +1,12 @@
-//! The simulator's mechanics: delay, jitter, timeouts, outages and clock skew.
+//! The simulator's mechanics: delay, jitter, timeouts, outages, partitions, crashes
+//! and clock skew.
 
 use ratelab::strategies::Strategy;
 use ratelab::{Cost, FailurePolicy, Nanos, RateLimitConfig};
 use sim::Arrival;
-use sim::cluster::{ClusterArrival, ClusterConfig, ClusterRun, Outcome, run_cluster};
+use sim::cluster::{
+    ClusterArrival, ClusterConfig, ClusterRun, Crash, Outcome, Partition, run_cluster,
+};
 use std::time::Duration;
 
 const MS: u64 = 1_000_000;
@@ -151,4 +154,84 @@ fn samples_show_what_each_node_holds() {
     assert_eq!(r.samples[0].tokens, [4, 0]);
     assert!(r.samples.len() > 5);
     assert_eq!(r.samples.last().unwrap().tokens, [5, 5]); // a full 10 / 2 share each
+}
+
+#[test]
+fn a_partition_cuts_off_only_its_nodes() {
+    let mut c = ClusterConfig::new(2);
+    c.timeout = Duration::from_millis(5);
+    c.partitions = vec![Partition {
+        nodes: vec![0],
+        from: Nanos(100 * MS),
+        to: Nanos(200 * MS),
+    }];
+    // 1 request per ms alternating nodes, far below a limit of 10,000/s.
+    let r = run(CENTRAL, 10_000, &c, &every(300, MS, 2));
+    assert_eq!(r.undecided, 0);
+    let inside = |o: &&Outcome| (100 * MS..195 * MS).contains(&o.arrival.at.0);
+    let cut: Vec<_> = r
+        .outcomes
+        .iter()
+        .filter(inside)
+        .filter(|o| o.node == 0)
+        .collect();
+    let fine: Vec<_> = r
+        .outcomes
+        .iter()
+        .filter(inside)
+        .filter(|o| o.node == 1)
+        .collect();
+    assert!(!cut.is_empty() && !fine.is_empty());
+    // Fail-closed: the partitioned node denies; the other still reaches the store.
+    assert!(cut.iter().all(|o| !o.decision.allowed));
+    assert!(fine.iter().all(|o| o.decision.allowed));
+    assert!(r.timeouts > 0);
+}
+
+#[test]
+fn a_crashed_node_fails_over_and_loses_its_lease() {
+    let mut c = ClusterConfig::new(3);
+    c.one_way_delay = Duration::from_micros(200);
+    c.crashes = vec![Crash {
+        node: 0,
+        at: Nanos(300 * MS),
+        restart: Some(Nanos(600 * MS)),
+    }];
+    let a = every(3_000, 300_000, 3); // 1 s, about 3,333 requests/s, 3 nodes
+    let config = RateLimitConfig::per_second(1_000).unwrap();
+    let leasing = Strategy::defaults(config, 3)[3];
+    let r = run(leasing, 1_000, &c, &a);
+    // Every request decided exactly once, none by the dead node while it was down.
+    assert_eq!(r.undecided, 0);
+    assert_eq!(r.outcomes.len(), a.len());
+    assert!(
+        r.outcomes
+            .iter()
+            .filter(|o| (300 * MS..600 * MS).contains(&o.decided_at.0))
+            .all(|o| o.node != 0)
+    );
+    assert!(r.failed_over > 0);
+    assert!(r.tokens_lost_in_crashes > 0, "a leasing node held tokens");
+    // After the restart node 0 decides again.
+    assert!(
+        r.outcomes
+            .iter()
+            .any(|o| o.node == 0 && o.decided_at.0 > 600 * MS)
+    );
+    // Deterministic.
+    assert_eq!(r, run(leasing, 1_000, &c, &a));
+}
+
+#[test]
+fn when_every_node_is_down_requests_fail() {
+    let mut c = ClusterConfig::new(1);
+    c.crashes = vec![Crash {
+        node: 0,
+        at: Nanos(10 * MS),
+        restart: None,
+    }];
+    let r = run(CENTRAL, 1_000, &c, &every(20, MS, 1));
+    assert_eq!(r.undecided, 0);
+    assert_eq!(r.failed_in_crashes, 10);
+    assert!(r.outcomes[10..].iter().all(|o| !o.decision.allowed));
 }

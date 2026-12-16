@@ -1101,6 +1101,60 @@ fn strategies_section(md: &mut String, st: &StrategyResults) {
         );
     }
 
+    if !st.partition.is_empty() {
+        let _ = write!(
+            md,
+            "\n### Network partition\n\n\
+             Steady traffic on 3 nodes; node 0 cannot reach the store from {:.0}% to {:.0}% of \
+             the run, nodes 1 and 2 still can. **Cut off allowed** is what node 0 allowed while \
+             partitioned, **others allowed** what nodes 1 and 2 allowed meanwhile. Errors are \
+             counted for requests that arrived during the partition.\n\n\
+             | Strategy | Policy | Cut off allowed % | Others allowed % | Over during % | Under during % | Error, whole run % |\n\
+             |---|---|---:|---:|---:|---:|---:|\n",
+            OUTAGE.0 * 100.0,
+            OUTAGE.1 * 100.0
+        );
+        for r in &st.partition {
+            let _ = writeln!(
+                md,
+                "| {} | fail {} | {:.1} | {:.1} | {:.1} | {:.1} | {} |",
+                r.strategy,
+                r.policy,
+                r.cut_allowed_pct.mean,
+                r.others_allowed_pct.mean,
+                r.during_over_pct.mean,
+                r.during_under_pct.mean,
+                spread(&r.overall_error_pct, 2)
+            );
+        }
+    }
+    if !st.crash.is_empty() {
+        let _ = write!(
+            md,
+            "\n### Node crash\n\n\
+             Steady traffic on 3 nodes, fail-closed; node 0 crashes at {:.0}% of the run and \
+             restarts with empty state at {:.0}%. Its requests fail over to node 1 meanwhile. \
+             **Tokens lost** = tokens node 0 held locally when it died; **failed** = requests \
+             that were waiting at node 0 at that moment, % of all requests.\n\n\
+             | Strategy | Tokens lost | Failed % | Over while down % | Under while down % | Error, whole run % |\n\
+             |---|---:|---:|---:|---:|---:|\n",
+            OUTAGE.0 * 100.0,
+            OUTAGE.1 * 100.0
+        );
+        for r in &st.crash {
+            let _ = writeln!(
+                md,
+                "| {} | {} | {:.3} | {:.1} | {:.1} | {} |",
+                r.strategy,
+                spread(&r.tokens_lost, 0),
+                r.failed_pct.mean,
+                r.down_over_pct.mean,
+                r.down_under_pct.mean,
+                spread(&r.overall_error_pct, 2)
+            );
+        }
+    }
+
     md.push_str(
         "\n### Traffic shift\n\n\
          Steady traffic on 3 nodes, all of it on node 0 for the first half and all on node 1 \

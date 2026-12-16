@@ -20,39 +20,39 @@
 <rect x="70" y="50" width="490" height="370" fill="none" stroke="#999"/>
 <text x="315.0" y="462.0" text-anchor="middle" fill="#1a1a1a">Store calls per 1,000 decisions (log scale)</text>
 <text transform="translate(18 235.0) rotate(-90)" text-anchor="middle" fill="#1a1a1a">Admission error, % (log scale)</text>
-<g><title>central_exact · steady_poisson: 1000 calls per 1k, 0.01% error</title><circle cx="560.0" cy="419.4" r="6.0" fill="#0072B2"/></g>
-<g><title>local_split · steady_poisson: 0 calls per 1k, 1.40% error</title><rect x="64.9" y="344.7" width="10.2" height="10.2" fill="#E69F00"/></g>
-<g><title>async_sync · steady_poisson: 482 calls per 1k, 4.56% error</title><polygon points="508.4,276.5 502.4,287.3 514.4,287.3" fill="#CC79A7"/></g>
-<g><title>fixed_leasing · steady_poisson: 306 calls per 1k, 2.16% error</title><polygon points="476.1,321.8 482.1,327.8 476.1,333.8 470.1,327.8" fill="#009E73"/></g>
-<g><title>adaptive_leasing · steady_poisson: 354 calls per 1k, 1.73% error</title><path d="M480.6,333.6L492.6,345.6M480.6,345.6L492.6,333.6" stroke="#D55E00" stroke-width="3"/></g>
-<g><title>central_exact · skewed: 1000 calls per 1k, 0.01% error</title><circle cx="560.0" cy="419.4" r="6.0" fill="#0072B2"/></g>
-<g><title>local_split · skewed: 0 calls per 1k, 28.70% error</title><rect x="64.9" y="143.0" width="10.2" height="10.2" fill="#E69F00"/></g>
-<g><title>async_sync · skewed: 426 calls per 1k, 1.80% error</title><polygon points="499.6,331.5 493.6,342.3 505.6,342.3" fill="#CC79A7"/></g>
-<g><title>fixed_leasing · skewed: 213 calls per 1k, 3.29% error</title><polygon points="450.5,297.3 456.5,303.3 450.5,309.3 444.5,303.3" fill="#009E73"/></g>
-<g><title>adaptive_leasing · skewed: 236 calls per 1k, 2.59% error</title><path d="M451.7,311.6L463.7,323.6M451.7,323.6L463.7,311.6" stroke="#D55E00" stroke-width="3"/></g>
+<g><title>central_exact · steady_poisson: 1000 calls per 1k, 0.01% error</title><circle cx="560.0" cy="419.3" r="6.0" fill="#0072B2"/></g>
+<g><title>local_split · steady_poisson: 0 calls per 1k, 1.36% error</title><rect x="64.9" y="346.0" width="10.2" height="10.2" fill="#E69F00"/></g>
+<g><title>async_sync · steady_poisson: 481 calls per 1k, 4.63% error</title><polygon points="508.2,275.5 502.2,286.3 514.2,286.3" fill="#CC79A7"/></g>
+<g><title>fixed_leasing · steady_poisson: 305 calls per 1k, 2.17% error</title><polygon points="475.8,321.5 481.8,327.5 475.8,333.5 469.8,327.5" fill="#009E73"/></g>
+<g><title>adaptive_leasing · steady_poisson: 352 calls per 1k, 1.73% error</title><path d="M480.1,333.5L492.1,345.5M480.1,345.5L492.1,333.5" stroke="#D55E00" stroke-width="3"/></g>
+<g><title>central_exact · skewed: 1000 calls per 1k, 0.01% error</title><circle cx="560.0" cy="419.3" r="6.0" fill="#0072B2"/></g>
+<g><title>local_split · skewed: 0 calls per 1k, 28.57% error</title><rect x="64.9" y="143.4" width="10.2" height="10.2" fill="#E69F00"/></g>
+<g><title>async_sync · skewed: 425 calls per 1k, 1.83% error</title><polygon points="499.5,330.6 493.5,341.4 505.5,341.4" fill="#CC79A7"/></g>
+<g><title>fixed_leasing · skewed: 213 calls per 1k, 3.23% error</title><polygon points="450.4,298.4 456.4,304.4 450.4,310.4 444.4,304.4" fill="#009E73"/></g>
+<g><title>adaptive_leasing · skewed: 234 calls per 1k, 2.57% error</title><path d="M451.4,311.9L463.4,323.9M451.4,323.9L463.4,311.9" stroke="#D55E00" stroke-width="3"/></g>
 <g><title>central_exact · on_off: 1000 calls per 1k, 0.00% error</title><circle cx="560.0" cy="420.0" r="6.0" fill="#0072B2"/></g>
-<g><title>local_split · on_off: 0 calls per 1k, 0.87% error</title><rect x="64.9" y="364.6" width="10.2" height="10.2" fill="#E69F00"/></g>
-<g><title>async_sync · on_off: 354 calls per 1k, 3.72% error</title><polygon points="486.5,289.6 480.5,300.4 492.5,300.4" fill="#CC79A7"/></g>
-<g><title>fixed_leasing · on_off: 173 calls per 1k, 1.17% error</title><polygon points="435.9,351.7 441.9,357.7 435.9,363.7 429.9,357.7" fill="#009E73"/></g>
-<g><title>adaptive_leasing · on_off: 162 calls per 1k, 1.10% error</title><path d="M425.2,354.6L437.2,366.6M425.2,366.6L437.2,354.6" stroke="#D55E00" stroke-width="3"/></g>
-<g><title>central_exact · heavy_tailed: 1000 calls per 1k, 0.02% error</title><circle cx="560.0" cy="418.8" r="6.0" fill="#0072B2"/></g>
-<g><title>local_split · heavy_tailed: 0 calls per 1k, 1.42% error</title><rect x="64.9" y="343.9" width="10.2" height="10.2" fill="#E69F00"/></g>
-<g><title>async_sync · heavy_tailed: 480 calls per 1k, 4.60% error</title><polygon points="508.0,275.9 502.0,286.7 514.0,286.7" fill="#CC79A7"/></g>
-<g><title>fixed_leasing · heavy_tailed: 304 calls per 1k, 2.12% error</title><polygon points="475.6,322.8 481.6,328.8 475.6,334.8 469.6,328.8" fill="#009E73"/></g>
-<g><title>adaptive_leasing · heavy_tailed: 347 calls per 1k, 1.76% error</title><path d="M479.0,332.7L491.0,344.7M479.0,344.7L491.0,332.7" stroke="#D55E00" stroke-width="3"/></g>
-<g><title>central_exact · diurnal: 1000 calls per 1k, 0.02% error</title><circle cx="560.0" cy="418.6" r="6.0" fill="#0072B2"/></g>
-<g><title>local_split · diurnal: 0 calls per 1k, 1.58% error</title><rect x="64.9" y="339.0" width="10.2" height="10.2" fill="#E69F00"/></g>
-<g><title>async_sync · diurnal: 417 calls per 1k, 5.08% error</title><polygon points="498.1,269.3 492.1,280.1 504.1,280.1" fill="#CC79A7"/></g>
-<g><title>fixed_leasing · diurnal: 233 calls per 1k, 1.84% error</title><polygon points="457.0,330.4 463.0,336.4 457.0,342.4 451.0,336.4" fill="#009E73"/></g>
-<g><title>adaptive_leasing · diurnal: 258 calls per 1k, 1.59% error</title><path d="M458.2,337.8L470.2,349.8M458.2,349.8L470.2,337.8" stroke="#D55E00" stroke-width="3"/></g>
+<g><title>local_split · on_off: 0 calls per 1k, 0.85% error</title><rect x="64.9" y="365.5" width="10.2" height="10.2" fill="#E69F00"/></g>
+<g><title>async_sync · on_off: 353 calls per 1k, 3.80% error</title><polygon points="486.2,288.3 480.2,299.1 492.2,299.1" fill="#CC79A7"/></g>
+<g><title>fixed_leasing · on_off: 173 calls per 1k, 1.16% error</title><polygon points="435.7,352.1 441.7,358.1 435.7,364.1 429.7,358.1" fill="#009E73"/></g>
+<g><title>adaptive_leasing · on_off: 162 calls per 1k, 1.07% error</title><path d="M425.2,355.8L437.2,367.8M425.2,367.8L437.2,355.8" stroke="#D55E00" stroke-width="3"/></g>
+<g><title>central_exact · heavy_tailed: 1000 calls per 1k, 0.01% error</title><circle cx="560.0" cy="419.0" r="6.0" fill="#0072B2"/></g>
+<g><title>local_split · heavy_tailed: 0 calls per 1k, 1.35% error</title><rect x="64.9" y="346.3" width="10.2" height="10.2" fill="#E69F00"/></g>
+<g><title>async_sync · heavy_tailed: 479 calls per 1k, 4.64% error</title><polygon points="507.9,275.3 501.9,286.1 513.9,286.1" fill="#CC79A7"/></g>
+<g><title>fixed_leasing · heavy_tailed: 302 calls per 1k, 2.14% error</title><polygon points="475.3,322.3 481.3,328.3 475.3,334.3 469.3,328.3" fill="#009E73"/></g>
+<g><title>adaptive_leasing · heavy_tailed: 347 calls per 1k, 1.73% error</title><path d="M479.0,333.5L491.0,345.5M479.0,345.5L491.0,333.5" stroke="#D55E00" stroke-width="3"/></g>
+<g><title>central_exact · diurnal: 1000 calls per 1k, 0.01% error</title><circle cx="560.0" cy="419.0" r="6.0" fill="#0072B2"/></g>
+<g><title>local_split · diurnal: 0 calls per 1k, 1.51% error</title><rect x="64.9" y="341.1" width="10.2" height="10.2" fill="#E69F00"/></g>
+<g><title>async_sync · diurnal: 416 calls per 1k, 5.05% error</title><polygon points="497.9,269.7 491.9,280.5 503.9,280.5" fill="#CC79A7"/></g>
+<g><title>fixed_leasing · diurnal: 233 calls per 1k, 1.91% error</title><polygon points="457.0,328.3 463.0,334.3 457.0,340.3 451.0,334.3" fill="#009E73"/></g>
+<g><title>adaptive_leasing · diurnal: 258 calls per 1k, 1.67% error</title><path d="M458.0,335.3L470.0,347.3M458.0,347.3L470.0,335.3" stroke="#D55E00" stroke-width="3"/></g>
 <g><title>central_exact · flash_crowd: 1000 calls per 1k, 0.00% error</title><circle cx="560.0" cy="420.0" r="6.0" fill="#0072B2"/></g>
-<g><title>local_split · flash_crowd: 0 calls per 1k, 0.26% error</title><rect x="64.9" y="396.1" width="10.2" height="10.2" fill="#E69F00"/></g>
-<g><title>async_sync · flash_crowd: 850 calls per 1k, 0.00% error</title><polygon points="548.5,413.9 542.5,424.7 554.5,424.7" fill="#CC79A7"/></g>
-<g><title>fixed_leasing · flash_crowd: 127 calls per 1k, 0.00% error</title><polygon points="414.0,413.9 420.0,419.9 414.0,425.9 408.0,419.9" fill="#009E73"/></g>
-<g><title>adaptive_leasing · flash_crowd: 118 calls per 1k, 0.00% error</title><path d="M403.2,413.9L415.2,425.9M403.2,425.9L415.2,413.9" stroke="#D55E00" stroke-width="3"/></g>
+<g><title>local_split · flash_crowd: 0 calls per 1k, 0.31% error</title><rect x="64.9" y="393.4" width="10.2" height="10.2" fill="#E69F00"/></g>
+<g><title>async_sync · flash_crowd: 850 calls per 1k, 0.00% error</title><polygon points="548.5,413.8 542.5,424.6 554.5,424.6" fill="#CC79A7"/></g>
+<g><title>fixed_leasing · flash_crowd: 127 calls per 1k, 0.01% error</title><polygon points="414.1,413.1 420.1,419.1 414.1,425.1 408.1,419.1" fill="#009E73"/></g>
+<g><title>adaptive_leasing · flash_crowd: 118 calls per 1k, 0.01% error</title><path d="M403.2,413.4L415.2,425.4M403.2,425.4L415.2,413.4" stroke="#D55E00" stroke-width="3"/></g>
 <g><title>central_exact · boundary_attack: 1000 calls per 1k, 0.00% error</title><circle cx="560.0" cy="420.0" r="6.0" fill="#0072B2"/></g>
-<g><title>local_split · boundary_attack: 0 calls per 1k, 9.00% error</title><rect x="64.9" y="230.3" width="10.2" height="10.2" fill="#E69F00"/></g>
-<g><title>async_sync · boundary_attack: 30 calls per 1k, 81.20% error</title><polygon points="313.6,60.5 307.6,71.3 319.6,71.3" fill="#CC79A7"/></g>
+<g><title>local_split · boundary_attack: 0 calls per 1k, 10.40% error</title><rect x="64.9" y="219.8" width="10.2" height="10.2" fill="#E69F00"/></g>
+<g><title>async_sync · boundary_attack: 30 calls per 1k, 80.40% error</title><polygon points="313.6,61.3 307.6,72.1 319.6,72.1" fill="#CC79A7"/></g>
 <g><title>fixed_leasing · boundary_attack: 45 calls per 1k, 0.00% error</title><polygon points="341.5,414.0 347.5,420.0 341.5,426.0 335.5,420.0" fill="#009E73"/></g>
 <g><title>adaptive_leasing · boundary_attack: 45 calls per 1k, 0.00% error</title><path d="M335.5,414.0L347.5,426.0M335.5,426.0L347.5,414.0" stroke="#D55E00" stroke-width="3"/></g>
 <circle cx="586.0" cy="60.0" r="6.0" fill="#0072B2"/><text x="598.0" y="64.0" fill="#1a1a1a">central_exact</text>

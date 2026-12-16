@@ -12,7 +12,7 @@ date: "2026-11-20"
 > the promise can be kept exactly; across a cluster it costs a round trip to shared
 > state on every request. We measure that cost and what each cheaper alternative gives
 > up, using one reproducible benchmark that scores every limiter against an exact
-> oracle. On 5 seeds of simulated traffic over three nodes, adaptive quota
+> oracle. On 10 seeds of simulated traffic over three nodes, adaptive quota
 > leasing (leases that grow with use and are returned when idle) answered with
 > 65% fewer store calls than a central
 > exact limiter at 1.73% admission error, and the
@@ -94,7 +94,7 @@ request for request.
 **Traffic.** Generated scenarios (steady Poisson, on/off bursts, heavy-tailed Pareto
 gaps, a diurnal ramp, a flash crowd, a uniform and a skewed split across nodes, and the
 boundary attack) run for 20 s with 10 keys at a limit of
-100 per second, over 5 seeds; tables report the mean. Real
+100 per second, over 10 seeds; tables report the mean. Real
 traffic comes from two public logs, fetched when the benchmark runs and never stored:
 every HTTP request to NASA's Kennedy Space Center web server in July and August 1995,
 and the Azure LLM inference trace of November 2023 (Patel et al., Splitwise: Efficient generative LLM inference using phase splitting, ISCA 2024).
@@ -125,39 +125,39 @@ on three simulated nodes (log scales; lower left is better).*
 | Strategy (3 nodes) | Error, steady % | Error, skewed % | Store calls / 1k, steady | Store calls / 1k, skewed |
 |---|---:|---:|---:|---:|
 | Central exact | 0.01 | 0.01 | 1000 | 1000 |
-| Local split | 1.40 | 28.70 | 0 | 0 |
-| Local + async sync | 4.56 | 1.80 | 482 | 426 |
-| Fixed leasing | 2.16 | 3.29 | 306 | 213 |
-| Adaptive leasing | 1.73 | 2.59 | 354 | 236 |
+| Local split | 1.36 | 28.57 | 0 | 0 |
+| Local + async sync | 4.63 | 1.83 | 481 | 425 |
+| Fixed leasing | 2.17 | 3.23 | 305 | 213 |
+| Adaptive leasing | 1.73 | 2.57 | 352 | 234 |
 
-*Table 1. Admission error and store calls on three simulated nodes (5 seeds).*
+*Table 1. Admission error and store calls on three simulated nodes (10 seeds).*
 
 The extremes behave as expected. Central exact is exact and pays one store call per
 decision. Local split never calls the store and is accurate only while traffic is even:
 when one node received most of the traffic its error reached
-28.70%. Between them, leasing used
-69% (fixed) and
+28.57%. Between them, leasing used
+70% (fixed) and
 65% (adaptive) fewer store calls than
 central exact on steady traffic, at a few percent of admission error, and stayed close
 to that under skew, where local split broke down.
 
 Two robustness results matter in practice. With node clocks skewed by up to ±50 ms, a central
 limiter that trusted the nodes' clocks (as an application-side Lua script would) reached
-90% admission error, while every strategy that uses the store's
+91% admission error, while every strategy that uses the store's
 clock was unaffected; adaptive leasing stayed at 1.73%. After all
-traffic moved from one node to another, adaptive leasing took 380
-ms on average to rebalance, against 320 ms for fixed leasing.
+traffic moved from one node to another, adaptive leasing took 610
+ms on average to rebalance, against 310 ms for fixed leasing.
 
 ### 4.3 Where adaptive leasing loses
 
 The benchmark lists every configuration in which another strategy had both fewer (or
 equal) store calls and less (or equal) admission error than adaptive leasing. That
-happened in 18 of 21 configurations, and in
+happened in 21 of 21 configurations, and in
 7 of the multi-node ones; most of the rest are single-node
 runs, where splitting the limit is exact and free. Against fixed leasing, over the
 14 multi-node configurations, adaptive leasing used fewer store
 calls in 4 and had less admission error in
-7. Adaptive leasing is a better default than a fixed
+8. Adaptive leasing is a better default than a fixed
 lease size, not a free lunch.
 
 ### 4.4 The simulator, checked

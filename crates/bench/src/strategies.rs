@@ -343,6 +343,141 @@ pub fn outage(size: &StrategySize) -> Vec<OutageRow> {
     rows
 }
 
+/// One node cut off from the store while the others still reach it, per strategy and
+/// failure policy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartitionRow {
+    /// Strategy name.
+    pub strategy: String,
+    /// `open` or `closed`.
+    pub policy: String,
+    /// Requests the partitioned node allowed while cut off, %.
+    pub cut_allowed_pct: Summary,
+    /// Requests the other nodes allowed during the partition, %.
+    pub others_allowed_pct: Summary,
+    /// During the partition: over-admission, % of the ideal's admitted units.
+    pub during_over_pct: Summary,
+    /// During the partition: under-admission, % of the ideal's admitted units.
+    pub during_under_pct: Summary,
+    /// Whole run: admission error, %.
+    pub overall_error_pct: Summary,
+}
+
+/// Steady traffic on 3 nodes; node 0 cannot reach the store during the same window as
+/// the outage experiment ([`OUTAGE`]), while nodes 1 and 2 can.
+pub fn partition(size: &StrategySize) -> Vec<PartitionRow> {
+    let span = size.secs as f64 * 1e9;
+    let (start, end) = ((span * OUTAGE.0) as u64, (span * OUTAGE.1) as u64);
+    let inputs = steady_inputs(size);
+    let mut rows = Vec::new();
+    for strategy in Strategy::defaults(config(), 3) {
+        for policy in [FailurePolicy::FailOpen, FailurePolicy::FailClosed] {
+            let mut cols: [Vec<f64>; 5] = Default::default();
+            for (seed, a, i) in &inputs {
+                let mut c = cluster(3, *seed);
+                c.partitions = vec![sim::cluster::Partition {
+                    nodes: vec![0],
+                    from: Nanos(start),
+                    to: Nanos(end),
+                }];
+                let r = run_cluster(strategy, config(), policy, &c, a);
+                let share = |cut: bool| {
+                    let d: Vec<bool> = r
+                        .outcomes
+                        .iter()
+                        .filter(|o| (start..end).contains(&o.arrival.at.0) && (o.node == 0) == cut)
+                        .map(|o| o.decision.allowed)
+                        .collect();
+                    d.iter().filter(|&&x| x).count() as f64 * 100.0 / d.len().max(1) as f64
+                };
+                let counts = window_counts(&r, i, start..end, config().window_nanos());
+                let m = measure(&r, i);
+                cols[0].push(share(true));
+                cols[1].push(share(false));
+                cols[2].push(counts.over_pct());
+                cols[3].push(counts.under_pct());
+                cols[4].push(m.over_pct + m.under_pct);
+            }
+            rows.push(PartitionRow {
+                strategy: strategy.name().to_owned(),
+                policy: policy.name().to_owned(),
+                cut_allowed_pct: Summary::of(&cols[0]),
+                others_allowed_pct: Summary::of(&cols[1]),
+                during_over_pct: Summary::of(&cols[2]),
+                during_under_pct: Summary::of(&cols[3]),
+                overall_error_pct: Summary::of(&cols[4]),
+            });
+        }
+    }
+    rows
+}
+
+/// A node that crashes and restarts with empty state, per strategy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrashRow {
+    /// Strategy name.
+    pub strategy: String,
+    /// Tokens the node held locally when it crashed (lost with it).
+    pub tokens_lost: Summary,
+    /// Requests waiting at the node when it crashed (they fail), % of all requests.
+    pub failed_pct: Summary,
+    /// While it was down: over-admission, % of the ideal's admitted units.
+    pub down_over_pct: Summary,
+    /// While it was down: under-admission, % of the ideal's admitted units.
+    pub down_under_pct: Summary,
+    /// Whole run: admission error, %.
+    pub overall_error_pct: Summary,
+}
+
+/// Steady traffic on 3 nodes; node 0 crashes at the start of the [`OUTAGE`] window and
+/// restarts empty at its end. Its traffic fails over to node 1 meanwhile.
+pub fn crash(size: &StrategySize) -> Vec<CrashRow> {
+    let span = size.secs as f64 * 1e9;
+    let (start, end) = ((span * OUTAGE.0) as u64, (span * OUTAGE.1) as u64);
+    let inputs = steady_inputs(size);
+    let mut rows = Vec::new();
+    for strategy in Strategy::defaults(config(), 3) {
+        let mut cols: [Vec<f64>; 5] = Default::default();
+        for (seed, a, i) in &inputs {
+            let mut c = cluster(3, *seed);
+            c.crashes = vec![sim::cluster::Crash {
+                node: 0,
+                at: Nanos(start),
+                restart: Some(Nanos(end)),
+            }];
+            let r = run_cluster(strategy, config(), FailurePolicy::FailClosed, &c, a);
+            let counts = window_counts(&r, i, start..end, config().window_nanos());
+            let m = measure(&r, i);
+            cols[0].push(r.tokens_lost_in_crashes as f64);
+            cols[1].push(r.failed_in_crashes as f64 * 100.0 / a.len().max(1) as f64);
+            cols[2].push(counts.over_pct());
+            cols[3].push(counts.under_pct());
+            cols[4].push(m.over_pct + m.under_pct);
+        }
+        rows.push(CrashRow {
+            strategy: strategy.name().to_owned(),
+            tokens_lost: Summary::of(&cols[0]),
+            failed_pct: Summary::of(&cols[1]),
+            down_over_pct: Summary::of(&cols[2]),
+            down_under_pct: Summary::of(&cols[3]),
+            overall_error_pct: Summary::of(&cols[4]),
+        });
+    }
+    rows
+}
+
+type Input = (u64, Vec<ClusterArrival>, Vec<bool>);
+
+fn steady_inputs(size: &StrategySize) -> Vec<Input> {
+    (1..=size.seeds)
+        .map(|seed| {
+            let a = traffic(Scenario::SteadyPoisson.name(), seed, size.secs, 3);
+            let i = ideal(&a);
+            (seed, a, i)
+        })
+        .collect()
+}
+
 /// How each strategy copes when traffic moves from one node to another.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConvergenceRow {
@@ -519,6 +654,22 @@ mod tests {
 
         let outage = outage(&size);
         assert_eq!(outage.len(), 10);
+        let part = partition(&size);
+        assert_eq!(part.len(), 10);
+        // Local split never talks to the store, so a partition changes nothing for it.
+        let ls = part.iter().find(|r| r.strategy == "local_split").unwrap();
+        assert!(ls.cut_allowed_pct.mean > 0.0);
+        let crashes = crash(&size);
+        assert_eq!(crashes.len(), 5);
+        let lease = crashes
+            .iter()
+            .find(|r| r.strategy == "fixed_leasing")
+            .unwrap();
+        let central = crashes
+            .iter()
+            .find(|r| r.strategy == "central_exact")
+            .unwrap();
+        assert!(lease.tokens_lost.mean > central.tokens_lost.mean);
         let conv = convergence(&size);
         assert_eq!(conv.len(), 5);
     }
@@ -557,6 +708,7 @@ mod tests {
             timeouts: 0,
             messages: Vec::new(),
             samples: Vec::new(),
+            ..Default::default()
         };
         let ideal = vec![true; a.len()];
         assert_eq!(rebalance_ms(&run, &ideal, 0, 1_000 * ms), Some(300.0));

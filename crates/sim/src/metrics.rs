@@ -207,6 +207,7 @@ mod tests {
             timeouts: 0,
             messages: Vec::new(),
             samples: Vec::new(),
+            ..Default::default()
         };
         let ideal = [true, true, false, false];
         // Same count, different requests: no admission error.

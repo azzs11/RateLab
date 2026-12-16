@@ -53,10 +53,10 @@ Measured on Apple M5, 10 logical CPUs, 16 GiB RAM, macOS 27.0 (aarch64), rustc 1
 | Strategy | Admission error, steady % | Admission error, skewed % | Store calls / 1k, steady | p99 wait µs, steady |
 |---|---:|---:|---:|---:|
 | central_exact | 0.01 | 0.01 | 1000 | 965 |
-| local_split | 1.40 | 28.70 | 0 | 0 |
-| async_sync | 4.56 | 1.80 | 482 | 0 |
-| fixed_leasing | 2.16 | 3.29 | 306 | 949 |
-| adaptive_leasing | 1.73 | 2.59 | 354 | 956 |
+| local_split | 1.36 | 28.57 | 0 | 0 |
+| async_sync | 4.63 | 1.83 | 481 | 0 |
+| fixed_leasing | 2.17 | 3.23 | 305 | 949 |
+| adaptive_leasing | 1.73 | 2.57 | 352 | 956 |
 
 **Real traffic** (3461612 requests from 137978 clients, NASA-HTTP (KSC, Jul–Aug 1995)): at the limit that blocks 1% under the exact rule (13 per 60 s), adaptive leasing on 3 nodes needed 1055 store calls per 1,000 decisions against 1000 for central exact, with 0.06% admission error.
 

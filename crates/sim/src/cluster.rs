@@ -9,6 +9,13 @@
 //! - **Timeouts:** a node gives up on a message after `timeout`; if the reply would be
 //!   later, the store has still applied the operation (as with a real Redis).
 //! - **Outage:** messages that would reach the store during `outage` are lost.
+//! - **Partition:** messages to or from the nodes of a [`Partition`] are lost while it
+//!   lasts; the other nodes still reach the store.
+//! - **Crash:** a crashed node loses all its state (leased tokens, unsent counts,
+//!   requests waiting for the store, which fail). Its traffic fails over to the next
+//!   live node, as a load balancer would; on restart it starts with a fresh strategy.
+//!   Replies and timeouts meant for the dead incarnation are dropped, but operations
+//!   it already sent are still applied by the store (a granted lease is simply lost).
 //! - **Clock skew:** node `i` reads `store time + skew[i]`. The store keeps its own
 //!   clock, like Redis `TIME`.
 //!
@@ -47,6 +54,28 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::time::Duration;
 
+/// Some nodes cut off from the store for a while.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Partition {
+    /// The nodes on the far side.
+    pub nodes: Vec<usize>,
+    /// Start (simulation time).
+    pub from: Nanos,
+    /// End (simulation time, exclusive).
+    pub to: Nanos,
+}
+
+/// A node that crashes and possibly restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crash {
+    /// The node.
+    pub node: usize,
+    /// When it crashes (simulation time).
+    pub at: Nanos,
+    /// When it comes back with empty state, if it does.
+    pub restart: Option<Nanos>,
+}
+
 /// Network and failure settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClusterConfig {
@@ -62,6 +91,10 @@ pub struct ClusterConfig {
     pub skew_ns: Vec<i64>,
     /// While the store is unreachable, as `(start, end)` in simulation time.
     pub outage: Option<(Nanos, Nanos)>,
+    /// Network partitions between some nodes and the store.
+    pub partitions: Vec<Partition>,
+    /// Node crashes.
+    pub crashes: Vec<Crash>,
     /// Seed for the jitter.
     pub seed: u64,
     /// Keep a log of every message to the store (for visualisation).
@@ -80,6 +113,8 @@ impl ClusterConfig {
             timeout: Duration::from_millis(100),
             skew_ns: Vec::new(),
             outage: None,
+            partitions: Vec::new(),
+            crashes: Vec::new(),
             seed: 0,
             record_messages: false,
             sample_every: None,
@@ -139,7 +174,7 @@ pub struct NodeSample {
 }
 
 /// Everything one run produced.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClusterRun {
     /// One entry per decided request, in arrival order.
     pub outcomes: Vec<Outcome>,
@@ -155,6 +190,13 @@ pub struct ClusterRun {
     pub messages: Vec<MessageRecord>,
     /// Held tokens over time, if sampled.
     pub samples: Vec<NodeSample>,
+    /// Tokens held locally by nodes at the moment they crashed (lost with them).
+    pub tokens_lost_in_crashes: u64,
+    /// Requests that were waiting at a node when it crashed (they fail: denied, with
+    /// no `retry_after`).
+    pub failed_in_crashes: u64,
+    /// Requests sent to a dead node and decided by another one instead.
+    pub failed_over: u64,
 }
 
 #[derive(Debug)]
@@ -162,23 +204,29 @@ enum Event {
     Arrive(usize),
     AtStore {
         node: usize,
+        life: u32,
         msg: Message,
         sent: u64,
         record: Option<usize>,
     },
     AtNode {
         node: usize,
+        life: u32,
         id: MessageId,
         reply: StoreReply,
     },
     Timeout {
         node: usize,
+        life: u32,
         id: MessageId,
     },
     Tick {
         node: usize,
+        life: u32,
     },
     Sample,
+    Crash(usize),
+    Restart(usize),
 }
 
 #[derive(Debug)]
@@ -216,6 +264,17 @@ struct Sim<'a> {
     rng: SplitMix64,
     store: Store,
     nodes: Vec<Box<dyn CoordinationStrategy>>,
+    /// Incarnation of each node; bumped on crash so stale events are dropped.
+    life: Vec<u32>,
+    up: Vec<bool>,
+    /// Node each request was handed to.
+    routed: Vec<usize>,
+    strategy: Strategy,
+    config: RateLimitConfig,
+    policy: FailurePolicy,
+    tokens_lost: u64,
+    failed_in_crashes: u64,
+    failed_over: u64,
     arrivals: &'a [ClusterArrival],
     outcomes: Vec<Option<Outcome>>,
     messages_sent: u64,
@@ -252,23 +311,50 @@ impl Sim<'_> {
             .is_some_and(|(start, end)| (start.0..end.0).contains(&t))
     }
 
+    fn partitioned(&self, node: usize, t: u64) -> bool {
+        self.cfg
+            .partitions
+            .iter()
+            .any(|p| p.nodes.contains(&node) && (p.from.0..p.to.0).contains(&t))
+    }
+
+    /// `node` if it is up, else the next live node; `None` if all are down.
+    fn live(&self, node: usize) -> Option<usize> {
+        let n = self.nodes.len();
+        (0..n).map(|i| (node + i) % n).find(|&i| self.up[i])
+    }
+
+    fn schedule_tick(&mut self, node: usize, from: u64, tick_until: u64) {
+        if let Some(every) = self.nodes[node].tick_every() {
+            let next = from + Nanos::from_duration(every).0.max(1);
+            if next <= tick_until {
+                let life = self.life[node];
+                self.push(next, Event::Tick { node, life });
+            }
+        }
+    }
+
+    fn decide(&mut self, index: usize, node: usize, now: u64, decision: Decision) {
+        if let Some(slot) = self.outcomes.get_mut(index)
+            && slot.is_none()
+            && let Some(a) = self.arrivals.get(index)
+        {
+            *slot = Some(Outcome {
+                arrival: a.arrival,
+                node,
+                decided_at: Nanos(now),
+                decision,
+            });
+        }
+    }
+
     /// Records decisions and sends messages from the outbox.
     fn flush(&mut self, node: usize, now: u64) {
         let mut out = std::mem::take(&mut self.out);
         for (id, decision) in out.decisions.drain(..) {
-            let index = id as usize;
-            if let Some(slot) = self.outcomes.get_mut(index)
-                && slot.is_none()
-                && let Some(a) = self.arrivals.get(index)
-            {
-                *slot = Some(Outcome {
-                    arrival: a.arrival,
-                    node,
-                    decided_at: Nanos(now),
-                    decision,
-                });
-            }
+            self.decide(id as usize, node, now, decision);
         }
+        let life = self.life[node];
         for msg in out.messages.drain(..) {
             self.messages_sent += 1;
             let record = self.cfg.record_messages.then(|| {
@@ -285,6 +371,7 @@ impl Sim<'_> {
                 arrive,
                 Event::AtStore {
                     node,
+                    life,
                     msg,
                     sent: now,
                     record,
@@ -301,7 +388,22 @@ impl Sim<'_> {
                 let Some(a) = self.arrivals.get(i).copied() else {
                     return;
                 };
-                let node = a.node.min(self.nodes.len() - 1);
+                let wanted = a.node.min(self.nodes.len() - 1);
+                let Some(node) = self.live(wanted) else {
+                    // Every node is down: the request fails.
+                    self.failed_in_crashes += 1;
+                    self.decide(
+                        i,
+                        wanted,
+                        now,
+                        Decision::deny(ratelab::Tokens(0), Duration::ZERO, None),
+                    );
+                    return;
+                };
+                if node != wanted {
+                    self.failed_over += 1;
+                }
+                self.routed[i] = node;
                 let t = self.node_time(node, now);
                 let key = format!("k{}", a.arrival.key);
                 self.nodes[node].on_request(t, i as u64, &key, a.arrival.cost, &mut self.out);
@@ -309,13 +411,15 @@ impl Sim<'_> {
             }
             Event::AtStore {
                 node,
+                life,
                 msg,
                 sent,
                 record,
             } => {
                 let timeout_at = sent + Nanos::from_duration(self.cfg.timeout).0;
-                if self.in_outage(now) {
-                    self.push(timeout_at, Event::Timeout { node, id: msg.id });
+                if self.in_outage(now) || self.partitioned(node, now) {
+                    let id = msg.id;
+                    self.push(timeout_at, Event::Timeout { node, life, id });
                     return;
                 }
                 let reply = self.store.handle(Nanos(EPOCH + now), &msg.key, &msg.op);
@@ -323,26 +427,39 @@ impl Sim<'_> {
                     entry.handled = Some((Nanos(now), reply));
                 }
                 let back = now + self.delay();
-                if back > timeout_at {
-                    self.push(timeout_at, Event::Timeout { node, id: msg.id });
+                if back > timeout_at || self.partitioned(node, back) {
+                    let id = msg.id;
+                    self.push(timeout_at, Event::Timeout { node, life, id });
                 } else {
                     self.push(
                         back,
                         Event::AtNode {
                             node,
+                            life,
                             id: msg.id,
                             reply,
                         },
                     );
                 }
             }
-            Event::AtNode { node, id, reply } => {
+            Event::AtNode {
+                node,
+                life,
+                id,
+                reply,
+            } => {
+                if life != self.life[node] {
+                    return;
+                }
                 let t = self.node_time(node, now);
                 self.nodes[node].on_reply(t, id, reply, &mut self.out);
                 self.flush(node, now);
             }
-            Event::Timeout { node, id } => {
+            Event::Timeout { node, life, id } => {
                 self.timeouts += 1;
+                if life != self.life[node] {
+                    return;
+                }
                 let t = self.node_time(node, now);
                 self.nodes[node].on_failure(t, id, &mut self.out);
                 self.flush(node, now);
@@ -362,16 +479,44 @@ impl Sim<'_> {
                     }
                 }
             }
-            Event::Tick { node } => {
+            Event::Tick { node, life } => {
+                if life != self.life[node] {
+                    return;
+                }
                 let t = self.node_time(node, now);
                 self.nodes[node].on_tick(t, &mut self.out);
                 self.flush(node, now);
-                if let Some(every) = self.nodes[node].tick_every() {
-                    let next = now + Nanos::from_duration(every).0.max(1);
-                    if next <= tick_until {
-                        self.push(next, Event::Tick { node });
+                self.schedule_tick(node, now, tick_until);
+            }
+            Event::Crash(node) => {
+                if !self.up[node] {
+                    return;
+                }
+                let t = self.node_time(node, now);
+                self.tokens_lost += self.nodes[node].local_tokens(t);
+                self.up[node] = false;
+                self.life[node] += 1;
+                // Requests waiting at this node fail.
+                for i in 0..self.outcomes.len() {
+                    if self.routed[i] == node
+                        && self.outcomes[i].is_none()
+                        && self.arrivals[i].arrival.at.0 <= now
+                    {
+                        self.failed_in_crashes += 1;
+                        let deny = Decision::deny(ratelab::Tokens(0), Duration::ZERO, None);
+                        self.decide(i, node, now, deny);
                     }
                 }
+            }
+            Event::Restart(node) => {
+                if self.up[node] {
+                    return;
+                }
+                self.nodes[node] =
+                    self.strategy
+                        .build(self.config, self.nodes.len() as u64, self.policy);
+                self.up[node] = true;
+                self.schedule_tick(node, now, tick_until);
             }
         }
     }
@@ -398,6 +543,15 @@ pub fn run_cluster(
         nodes: (0..n)
             .map(|_| strategy.build(config, n as u64, policy))
             .collect(),
+        life: vec![0; n],
+        up: vec![true; n],
+        routed: arrivals.iter().map(|a| a.node.min(n - 1)).collect(),
+        strategy,
+        config,
+        policy,
+        tokens_lost: 0,
+        failed_in_crashes: 0,
+        failed_over: 0,
         arrivals,
         outcomes: vec![None; arrivals.len()],
         messages_sent: 0,
@@ -415,8 +569,14 @@ pub fn run_cluster(
         sim.push(0, Event::Sample);
     }
     for node in 0..n {
-        if let Some(every) = sim.nodes[node].tick_every() {
-            sim.push(Nanos::from_duration(every).0.max(1), Event::Tick { node });
+        sim.schedule_tick(node, 0, tick_until);
+    }
+    for c in &cluster.crashes {
+        if c.node < n {
+            sim.push(c.at.0, Event::Crash(c.node));
+            if let Some(r) = c.restart {
+                sim.push(r.0.max(c.at.0), Event::Restart(c.node));
+            }
         }
     }
     while let Some(q) = sim.queue.pop() {
@@ -431,6 +591,9 @@ pub fn run_cluster(
         timeouts: sim.timeouts,
         messages: sim.log,
         samples: sim.samples,
+        tokens_lost_in_crashes: sim.tokens_lost,
+        failed_in_crashes: sim.failed_in_crashes,
+        failed_over: sim.failed_over,
     }
 }
 

@@ -59,6 +59,7 @@ pub fn as_run(samples: &[Sample], store_calls: u64) -> ClusterRun {
         timeouts: 0,
         messages: Vec::new(),
         samples: Vec::new(),
+        ..Default::default()
     }
 }
 
