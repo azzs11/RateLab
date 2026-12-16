@@ -240,9 +240,9 @@ limits at which the oracle refuses 5.0%:
 
 | Charging | Refused % | Turned away vs oracle % | Overspend % | Debts (mean repaid in) |
 |---|---:|---:|---:|---:|
-| Estimate only | 7.8 | 2.8 | 0.34 | – |
-| Reserve the maximum | 14.2 | 9.2 | 0.00 | – |
-| Admit, then reconcile | 9.0 | 3.9 | 0.00 | 347 (766 ms) |
+| Estimate only | 7.8 | 2.8 | 0.24 | – |
+| Reserve the maximum | 14.1 | 9.2 | 0.00 | – |
+| Admit, then reconcile | 8.8 | 3.9 | 0.00 | 339 (770 ms) |
 
 *Table 3. Token accounting on the Azure LLM trace.*
 
@@ -254,10 +254,10 @@ holds budget that most answers never use; reconcile hovers at zero with brief de
 Reserving the maximum is the conservative choice and the costly one: most answers are
 far shorter than their maximum, so it turned away 9.2% of requests
 the oracle would have served. Estimate-only overspent less than expected,
-0.34%, because a learned average errs in both directions and
+0.24%, because a learned average errs in both directions and
 over an hour the errors cancel. Admit-then-reconcile kept overspend at
 0.00% and turned away 3.9%,
-with debts repaid in 766 ms on average. The same
+with debts repaid in 770 ms on average. The same
 requests through the server's real token layer, streaming in real time, matched the
 simulator to within 0.3 points of refusals.
 

@@ -242,10 +242,27 @@ pub fn choose_limits(reqs: &[LlmRequest], max_out: [u64; 2]) -> (u64, u64) {
     (input, output)
 }
 
+/// Quantiles tried by [`Accounting::ReserveQuantile`], in thousandths.
+pub const QUANTILES: [u16; 4] = [500, 900, 950, 990];
+
+/// Every mode the simulated scenarios run: the three classic ones, then reserving
+/// each of [`QUANTILES`].
+pub fn modes() -> Vec<Accounting> {
+    Accounting::ALL
+        .into_iter()
+        .chain(
+            QUANTILES
+                .iter()
+                .map(|&per_mille| Accounting::ReserveQuantile { per_mille }),
+        )
+        .collect()
+}
+
 /// One accounting mode in one scenario, over seeds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Row {
-    /// `estimate_only`, `reserve_max` or `admit_then_reconcile`.
+    /// `estimate_only`, `reserve_max`, `admit_then_reconcile` or `reserve_pNN`
+    /// ([`Accounting::label`]).
     pub accounting: String,
     /// Refused, % of requests.
     pub blocked_pct: Summary,
@@ -261,6 +278,13 @@ pub struct Row {
     pub recovery_mean_ms: Summary,
     /// p99 time to repay a debt, ms.
     pub recovery_p99_ms: Summary,
+    /// The most any tenant owed, output units (absent in older files).
+    #[serde(default = "zero")]
+    pub peak_debt: Summary,
+}
+
+fn zero() -> Summary {
+    Summary::of(&[])
 }
 
 fn row(name: &str, runs: &[(TokenMetrics, f64)]) -> Row {
@@ -275,6 +299,7 @@ fn row(name: &str, runs: &[(TokenMetrics, f64)]) -> Row {
         debts: s(|r| r.0.debts as f64),
         recovery_mean_ms: s(|r| r.0.recovery_mean_ms),
         recovery_p99_ms: s(|r| r.0.recovery_p99_ms),
+        peak_debt: s(|r| r.0.peak_debt as f64),
     }
 }
 
@@ -337,7 +362,8 @@ pub fn scenario(
     step(&format!("{name}: choosing limits"));
     let (input, output) = choose_limits(&first, max_out);
     let window = Duration::from_secs(WINDOW_SECS);
-    let mut per_mode: Vec<Vec<(TokenMetrics, f64)>> = vec![Vec::new(); Accounting::ALL.len()];
+    let modes = modes();
+    let mut per_mode: Vec<Vec<(TokenMetrics, f64)>> = vec![Vec::new(); modes.len()];
     let mut oracle_blocked = Vec::new();
     let mut balance = Vec::new();
     let mut span = 0.0;
@@ -354,12 +380,12 @@ pub fn scenario(
             oracle.outcomes.iter().filter(|o| !o.admitted).count() as f64 * 100.0
                 / reqs.len().max(1) as f64,
         );
-        for (k, a) in Accounting::ALL.into_iter().enumerate() {
+        for (k, &a) in modes.iter().enumerate() {
             let p = policy(a, input, output, max_out, window);
             let r = run(&p, &MODELS, &reqs, streaming(1), (seed == 1).then_some(0));
             let m = measure(&p, &MODELS, &reqs, &r, duration);
             per_mode[k].push((m, wrongly_blocked_pct(&r, &oracle)));
-            if seed == 1 {
+            if seed == 1 && Accounting::ALL.contains(&a) {
                 let ten_min = 600_000_000_000;
                 balance.push((
                     a.name().to_owned(),
@@ -386,10 +412,10 @@ pub fn scenario(
             .collect(),
         mean_output: mean_outputs(&first),
         oracle_blocked_pct: Summary::of(&oracle_blocked),
-        rows: Accounting::ALL
+        rows: modes
             .iter()
             .zip(&per_mode)
-            .map(|(a, runs)| row(a.name(), runs))
+            .map(|(a, runs)| row(&a.label(), runs))
             .collect(),
         balance,
     }

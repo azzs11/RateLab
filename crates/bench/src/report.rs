@@ -789,6 +789,47 @@ fn overload_section(md: &mut String, o: &OverloadResults) {
     }
 }
 
+/// Where reserving a quantile sits between admit-then-reconcile and reserve-max,
+/// with paired tests over the same tenant draws.
+fn quantile_frontier(md: &mut String, sc: &crate::llm::Scenario) {
+    let get = |name: &str| sc.rows.iter().find(|r| r.accounting == name);
+    let (Some(rec), Some(max)) = (get("admit_then_reconcile"), get("reserve_max")) else {
+        return;
+    };
+    let quantiles: Vec<_> = sc
+        .rows
+        .iter()
+        .filter(|r| r.accounting.starts_with("reserve_p"))
+        .collect();
+    if quantiles.is_empty() {
+        return;
+    }
+    let verdict = |a: &Summary, b: &Summary| match crate::stats::paired(&a.values, &b.values) {
+        Some(p) if p.a_lower() => format!("lower (p = {:.3})", p.p_value),
+        Some(p) if p.a_higher() => format!("higher (p = {:.3})", p.p_value),
+        Some(p) => format!("no significant difference (p = {:.2})", p.p_value),
+        None => "n/a".to_owned(),
+    };
+    let _ = write!(
+        md,
+        "Reserving a percentile, against the two ends (paired over the same tenant draws):\n\n\
+         | Accounting | Wrongly blocked vs admit_then_reconcile | Wrongly blocked vs reserve_max | Debts vs admit_then_reconcile | Peak debt vs admit_then_reconcile |\n\
+         |---|---|---|---|---|\n"
+    );
+    for q in quantiles {
+        let _ = writeln!(
+            md,
+            "| {} | {} | {} | {} | {} |",
+            q.accounting,
+            verdict(&q.wrongly_blocked_pct, &rec.wrongly_blocked_pct),
+            verdict(&q.wrongly_blocked_pct, &max.wrongly_blocked_pct),
+            verdict(&q.debts, &rec.debts),
+            verdict(&q.peak_debt, &rec.peak_debt),
+        );
+    }
+    md.push('\n');
+}
+
 fn llm_section(md: &mut String, l: &LlmResults) {
     let azure = l.scenarios.iter().find(|s| s.name == "azure_2023");
     let _ = write!(
@@ -796,12 +837,16 @@ fn llm_section(md: &mut String, l: &LlmResults) {
         "## LLM tokens: charging for answers not written yet\n\n\
          An LLM request costs its prompt tokens, known on arrival, and its answer's tokens, \
          known only when the answer has finished streaming. Each tenant has an input and an \
-         output budget per {} s. Three ways to charge the output:\n\n\
+         output budget per {} s. Four ways to charge the output:\n\n\
          - **estimate_only:** charge a learned estimate (a moving average per model, starting at \
          {} tokens) and never correct it;\n\
          - **reserve_max:** reserve the request's maximum answer and refund what was not used;\n\
          - **admit_then_reconcile:** charge the estimate, then the difference once the answer is \
-         done; a shortfall becomes debt, and the tenant is refused until the refill repays it.\n\n\
+         done; a shortfall becomes debt, and the tenant is refused until the refill repays it;\n\
+         - **reserve_pNN:** reserve the learned NNth percentile of the model's answer lengths \
+         (a histogram with four buckets per power of two), then reconcile like \
+         admit-then-reconcile. About 1 − NN% of answers outgrow their reservation, so the \
+         percentile tunes requests turned away against debt.\n\n\
          An **oracle** that knows every answer's length in advance sets the bar. *Wrongly blocked* \
          is how many fewer requests a mode admitted than the oracle; *overspend* is output served \
          beyond each tenant's budget for the whole run, as a share of all output served; *worst \
@@ -830,8 +875,8 @@ fn llm_section(md: &mut String, l: &LlmResults) {
             "### {}\n\n{}. Limits per tenant per minute, chosen so the oracle blocks at most {}%: \
              {} input and {} output units. Longest answers allowed: {}. Mean answers: {}. The oracle \
              blocked {}%.\n\n\
-             | Accounting | Blocked % | Wrongly blocked % | Overspend % | Worst window × limit | Debts | Repaid in, mean ms | Repaid in, p99 ms |\n\
-             |---|---:|---:|---:|---:|---:|---:|---:|\n",
+             | Accounting | Blocked % | Wrongly blocked % | Overspend % | Worst window × limit | Debts | Peak debt, units | Repaid in, mean ms | Repaid in, p99 ms |\n\
+             |---|---:|---:|---:|---:|---:|---:|---:|---:|\n",
             sc.name,
             capitalise(&sc.description),
             l.target_blocked_pct,
@@ -852,18 +897,24 @@ fn llm_section(md: &mut String, l: &LlmResults) {
         for r in &sc.rows {
             let _ = writeln!(
                 md,
-                "| {} | {} | {} | {} | {} | {} | {} | {} |",
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
                 r.accounting,
                 spread(&r.blocked_pct, 2),
                 spread(&r.wrongly_blocked_pct, 2),
                 spread(&r.overspend_pct, 3),
                 spread(&r.worst_window, 2),
                 spread(&r.debts, 0),
+                if r.peak_debt.n == 0 {
+                    "–".to_owned()
+                } else {
+                    spread(&r.peak_debt, 0)
+                },
                 spread(&r.recovery_mean_ms, 0),
                 spread(&r.recovery_p99_ms, 0)
             );
         }
         md.push('\n');
+        quantile_frontier(md, sc);
     }
     if azure.is_some() {
         let _ = writeln!(

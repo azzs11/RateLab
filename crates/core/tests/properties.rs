@@ -209,12 +209,20 @@ proptest! {
         }
     }
 
-    /// Admit-then-reconcile charges exactly what was used: after every request
+    /// Admit-then-reconcile and quantile reservation charge exactly what was used: after every request
     /// completes, the output units charged equal the true output times the weight.
     #[test]
-    fn reconcile_charges_the_true_count(reqs in llm_requests()) {
+    fn reconcile_charges_the_true_count(
+        reqs in llm_requests(),
+        acc in prop::sample::select(vec![
+            Accounting::AdmitThenReconcile,
+            Accounting::ReserveQuantile { per_mille: 500 },
+            Accounting::ReserveQuantile { per_mille: 900 },
+            Accounting::ReserveQuantile { per_mille: 999 },
+        ]),
+    ) {
         let clock = ManualClock::new();
-        let l = token_limiter(Accounting::AdmitThenReconcile, &clock);
+        let l = token_limiter(acc, &clock);
         for (gap, input, output, max) in reqs {
             clock.advance(Duration::from_nanos(gap % 1_000));
             let before = l.balance("t").output;

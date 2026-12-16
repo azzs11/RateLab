@@ -19,9 +19,17 @@
 //!   the difference once the true count is known. A response longer than expected
 //!   puts the tenant into *debt*: its output balance goes below zero and new requests
 //!   are refused until the refill has paid it back.
+//! - [`Accounting::ReserveQuantile`]: reserve a learned quantile of the model's answer
+//!   lengths (say the 90th percentile), then reconcile like admit-then-reconcile. The
+//!   quantile sets how often a request ends in debt (about `1 - q` of answers are
+//!   longer than what was reserved) and so trades requests turned away against
+//!   transient overspend, between the two extremes: the mean (admit-then-reconcile)
+//!   and the declared maximum (reserve-max).
 //!
 //! Estimates are learned per model: a moving average of the true output counts seen
-//! so far, starting from the model's `expected_output`. Time is injected through a
+//! so far, starting from the model's `expected_output`, and a histogram of answer
+//! lengths for quantiles (log-spaced buckets, four per power of two, so a quantile is
+//! known to within 25%; counts are halved every 4,096 answers so it follows drift). Time is injected through a
 //! [`Clock`], as everywhere in this crate, and all arithmetic is exact integers.
 //!
 //! ```
@@ -64,6 +72,14 @@ pub enum Accounting {
     /// Charge an estimate at admission; charge or refund the difference at the end,
     /// carrying any shortfall as debt.
     AdmitThenReconcile,
+    /// Reserve the learned `per_mille`/1000 quantile of the model's answer lengths
+    /// (capped by the request's maximum); charge or refund the difference at the end,
+    /// carrying any shortfall as debt. Before any answer has been seen, the model's
+    /// `expected_output` is used.
+    ReserveQuantile {
+        /// The quantile in thousandths, `1..=1000` (900 = the 90th percentile).
+        per_mille: u16,
+    },
 }
 
 impl Accounting {
@@ -74,7 +90,9 @@ impl Accounting {
         Self::AdmitThenReconcile,
     ];
 
-    /// Short name: `estimate_only`, `reserve_max` or `admit_then_reconcile`.
+    /// Short name: `estimate_only`, `reserve_max`, `admit_then_reconcile`, or
+    /// `reserve_quantile` for every quantile (use [`Accounting::label`] to tell them
+    /// apart).
     ///
     /// ```
     /// use ratelab::tokens::Accounting;
@@ -86,6 +104,31 @@ impl Accounting {
             Self::EstimateOnly => "estimate_only",
             Self::ReserveMax => "reserve_max",
             Self::AdmitThenReconcile => "admit_then_reconcile",
+            Self::ReserveQuantile { .. } => "reserve_quantile",
+        }
+    }
+
+    /// The name, with the quantile spelled out: `reserve_p90`, `reserve_p99.9`.
+    /// Parses back with `str::parse`.
+    ///
+    /// ```
+    /// use ratelab::tokens::Accounting;
+    /// let p90 = Accounting::ReserveQuantile { per_mille: 900 };
+    /// assert_eq!(p90.label(), "reserve_p90");
+    /// assert_eq!("reserve_p99.9".parse::<Accounting>(), Ok(Accounting::ReserveQuantile { per_mille: 999 }));
+    /// assert_eq!(Accounting::ReserveMax.label(), "reserve_max");
+    /// ```
+    pub fn label(&self) -> String {
+        match self {
+            Self::ReserveQuantile { per_mille } => {
+                let (whole, frac) = (per_mille / 10, per_mille % 10);
+                if frac == 0 {
+                    format!("reserve_p{whole}")
+                } else {
+                    format!("reserve_p{whole}.{frac}")
+                }
+            }
+            other => other.name().to_owned(),
         }
     }
 }
@@ -94,10 +137,172 @@ impl std::str::FromStr for Accounting {
     type Err = TokenError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Some(q) = s.strip_prefix("reserve_p") {
+            let (whole, frac) = q.split_once('.').unwrap_or((q, "0"));
+            let parsed = match (whole.parse::<u16>(), frac.len(), frac.parse::<u16>()) {
+                (Ok(w), 1, Ok(f)) if w <= 100 => Some(w * 10 + f),
+                _ => None,
+            };
+            return match parsed {
+                Some(per_mille) if (1..=1000).contains(&per_mille) => {
+                    Ok(Self::ReserveQuantile { per_mille })
+                }
+                _ => Err(TokenError::UnknownAccounting(s.to_owned())),
+            };
+        }
         Self::ALL
             .into_iter()
             .find(|a| a.name() == s)
             .ok_or_else(|| TokenError::UnknownAccounting(s.to_owned()))
+    }
+}
+
+/// Answer lengths seen for one model: a log-spaced histogram with four buckets per
+/// power of two. Bucket `0` holds 0; bucket `4k + j + 1` (for `k >= 0`, `j` in 0..4)
+/// holds lengths in `[2^k (4+j)/4, 2^k (5+j)/4)` (for small `k` some buckets are
+/// empty). All integer arithmetic, so it behaves the same on every platform.
+#[derive(Debug, Clone)]
+struct Lengths {
+    counts: Vec<u64>,
+    total: u64,
+    seen: u64,
+}
+
+impl Lengths {
+    /// Buckets up to 2^48 tokens.
+    const BUCKETS: usize = 1 + 4 * 48;
+    /// Halve all counts every this many answers.
+    const DECAY_EVERY: u64 = 4_096;
+
+    fn new() -> Self {
+        Self {
+            counts: vec![0; Self::BUCKETS],
+            total: 0,
+            seen: 0,
+        }
+    }
+
+    fn bucket(x: u64) -> usize {
+        if x == 0 {
+            return 0;
+        }
+        let k = 63 - x.leading_zeros() as usize; // 2^k <= x < 2^(k+1)
+        // Which quarter of the octave: (x - 2^k) * 4 / 2^k.
+        let j = if k >= 2 {
+            ((x - (1 << k)) >> (k - 2)) as usize
+        } else {
+            ((x - (1 << k)) << (2 - k)) as usize
+        };
+        (1 + 4 * k + j.min(3)).min(Self::BUCKETS - 1)
+    }
+
+    /// The largest length in bucket `b` (its upper edge minus one).
+    fn upper(b: usize) -> u64 {
+        if b == 0 {
+            return 0;
+        }
+        let (k, j) = ((b - 1) / 4, ((b - 1) % 4) as u64);
+        // [2^k (4+j)/4, 2^k (5+j)/4) -> upper edge 2^k (5+j)/4, rounded up, minus one.
+        let edge = ((1u128 << k) * u128::from(5 + j)).div_ceil(4);
+        u64::try_from(edge.saturating_sub(1).max(1u128 << k)).unwrap_or(u64::MAX)
+    }
+
+    fn add(&mut self, x: u64) {
+        self.counts[Self::bucket(x)] += 1;
+        self.total += 1;
+        self.seen += 1;
+        if self.seen.is_multiple_of(Self::DECAY_EVERY) {
+            for c in &mut self.counts {
+                *c /= 2;
+            }
+            self.total = self.counts.iter().sum();
+        }
+    }
+
+    /// Smallest bucket upper edge with at least `per_mille`/1000 of answers at or
+    /// below it; `None` before any answer.
+    fn quantile(&self, per_mille: u16) -> Option<u64> {
+        if self.total == 0 {
+            return None;
+        }
+        let need = (u128::from(self.total) * u128::from(per_mille.clamp(1, 1000))).div_ceil(1000);
+        let mut acc = 0u128;
+        for (b, &c) in self.counts.iter().enumerate() {
+            acc += u128::from(c);
+            if acc >= need {
+                return Some(Self::upper(b));
+            }
+        }
+        Some(Self::upper(Self::BUCKETS - 1))
+    }
+}
+
+/// What has been learned about one model's answer lengths: a moving average (weight
+/// 1/8 on each new answer) and a histogram for quantiles. [`TokenLimiter`] keeps one
+/// per model; it is public so that other limiters (for example one node of a cluster
+/// sharing a budget) can make exactly the same estimates.
+///
+/// ```
+/// use ratelab::tokens::Estimator;
+/// let mut e = Estimator::new(100);
+/// assert_eq!((e.mean(), e.quantile(900)), (100, 100)); // the prior, nothing seen yet
+/// for len in 1..=1_000 {
+///     e.observe(len);
+/// }
+/// assert!((850..=1_000).contains(&e.mean()));
+/// assert!((900..=1_125).contains(&e.quantile(900)));
+/// ```
+#[derive(Debug, Clone)]
+pub struct Estimator {
+    /// Moving average in 1/256 tokens.
+    ema: u64,
+    lengths: Lengths,
+    /// Used for quantiles before any answer is seen.
+    prior: u64,
+}
+
+impl Estimator {
+    /// An estimator that starts at `prior` tokens.
+    pub fn new(prior: u64) -> Self {
+        Self {
+            ema: prior << EST_SHIFT,
+            lengths: Lengths::new(),
+            prior,
+        }
+    }
+
+    /// Learns one answer's length.
+    pub fn observe(&mut self, produced: u64) {
+        let target = produced << EST_SHIFT;
+        let est = self.ema;
+        self.ema = if target >= est {
+            est + (target - est) / 8
+        } else {
+            est - (est - target) / 8
+        };
+        self.lengths.add(produced);
+    }
+
+    /// The moving average, in tokens.
+    pub fn mean(&self) -> u64 {
+        (self.ema + (1 << (EST_SHIFT - 1))) >> EST_SHIFT
+    }
+
+    /// The `per_mille`/1000 quantile, rounded up to its bucket (within 25%); the prior
+    /// before any answer has been seen.
+    pub fn quantile(&self, per_mille: u16) -> u64 {
+        self.lengths.quantile(per_mille).unwrap_or(self.prior)
+    }
+
+    /// The output tokens `accounting` charges at admission, capped at `max_output`.
+    pub fn charge(&self, accounting: Accounting, max_output: u64) -> u64 {
+        match accounting {
+            Accounting::ReserveMax => max_output,
+            Accounting::ReserveQuantile { per_mille } => self.quantile(per_mille).min(max_output),
+            Accounting::EstimateOnly | Accounting::AdmitThenReconcile => {
+                self.mean().min(max_output)
+            }
+        }
     }
 }
 
@@ -478,7 +683,7 @@ pub struct TokenLimiter<C: Clock> {
     input: Scale,
     output: Scale,
     tenants: DashMap<String, Tenant>,
-    estimates: Mutex<BTreeMap<String, u64>>,
+    estimates: Mutex<BTreeMap<String, Estimator>>,
 }
 
 impl<C: Clock> TokenLimiter<C> {
@@ -497,7 +702,7 @@ impl<C: Clock> TokenLimiter<C> {
         let estimates = policy
             .models
             .iter()
-            .map(|(name, m)| (name.clone(), m.expected_output << EST_SHIFT))
+            .map(|(name, m)| (name.clone(), Estimator::new(m.expected_output)))
             .collect();
         Self {
             input: Scale::of(policy.input),
@@ -541,8 +746,36 @@ impl<C: Clock> TokenLimiter<C> {
             .estimates
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        e.get(model)
-            .map_or(0, |v| (v + (1 << (EST_SHIFT - 1))) >> EST_SHIFT)
+        e.get(model).map_or(0, Estimator::mean)
+    }
+
+    /// The learned `per_mille`/1000 quantile of `model`'s answer lengths, in tokens,
+    /// rounded up to its histogram bucket (within 25%); the model's
+    /// `expected_output` before any answer has been seen, 0 for an unknown model.
+    ///
+    /// ```
+    /// # use ratelab::tokens::*;
+    /// # use ratelab::{ManualClock, RateLimitConfig};
+    /// let p = TokenPolicy::new(RateLimitConfig::per_minute(1_000_000)?, RateLimitConfig::per_minute(1_000_000)?,
+    ///     Accounting::ReserveQuantile { per_mille: 900 })
+    ///     .model("m", ModelPolicy::new(1, 1, 10_000, 80));
+    /// let clock = ManualClock::new();
+    /// let l = TokenLimiter::new(p, &clock);
+    /// assert_eq!(l.quantile("m", 900), 80); // nothing seen yet
+    /// for len in 1..=100 {
+    ///     let t = l.admit(&TokenRequest::new("a", "m", 1))?.ticket.unwrap();
+    ///     l.complete(t, len);
+    /// }
+    /// let p90 = l.quantile("m", 900);
+    /// assert!((90..=112).contains(&p90), "{p90}");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn quantile(&self, model: &str, per_mille: u16) -> u64 {
+        let e = self
+            .estimates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        e.get(model).map_or(0, |v| v.quantile(per_mille))
     }
 
     /// Decides one request and, if it is allowed, charges its input and the output
@@ -572,9 +805,13 @@ impl<C: Clock> TokenLimiter<C> {
             .max_output
             .unwrap_or(model.max_output)
             .min(model.max_output);
-        let output_tokens = match self.policy.accounting {
-            Accounting::ReserveMax => max_output,
-            _ => self.estimate(req.model).min(max_output),
+        let output_tokens = {
+            let e = self
+                .estimates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            e.get(req.model)
+                .map_or(0, |v| v.charge(self.policy.accounting, max_output))
         };
         let input_units = req.input_tokens.saturating_mul(model.input_weight);
         let output_units = output_tokens.saturating_mul(model.output_weight);
@@ -657,13 +894,8 @@ impl<C: Clock> TokenLimiter<C> {
                 .estimates
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if let Some(est) = e.get_mut(&ticket.model) {
-                let target = produced << EST_SHIFT;
-                *est = if target >= *est {
-                    *est + (target - *est) / 8
-                } else {
-                    *est - (*est - target) / 8
-                };
+            if let Some(stats) = e.get_mut(&ticket.model) {
+                stats.observe(produced);
             }
         }
         let actual_units = i128::from(produced.saturating_mul(model.output_weight));
@@ -672,7 +904,9 @@ impl<C: Clock> TokenLimiter<C> {
             Accounting::EstimateOnly => 0,
             // Never more than reserved, so this is a refund (or nothing).
             Accounting::ReserveMax => (actual_units - charged).min(0),
-            Accounting::AdmitThenReconcile => actual_units - charged,
+            Accounting::AdmitThenReconcile | Accounting::ReserveQuantile { .. } => {
+                actual_units - charged
+            }
         };
         if delta != 0 {
             let now = self.clock.now();
@@ -713,6 +947,60 @@ impl<C: Clock> TokenLimiter<C> {
                 output: i64::try_from(output.limit).unwrap_or(i64::MAX),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod lengths_tests {
+    use super::Lengths;
+
+    #[test]
+    fn buckets_cover_every_length_within_a_quarter_octave() {
+        for x in (0..5_000u64).chain([u64::from(u32::MAX), 1 << 40]) {
+            let b = Lengths::bucket(x);
+            let hi = Lengths::upper(b);
+            assert!(x <= hi, "{x} above its bucket's upper edge {hi}");
+            if b > 0 {
+                let lo = Lengths::upper(b - 1);
+                assert!(x > lo || x == hi, "{x} not above previous edge {lo}");
+            }
+            // Never more than 25% (plus one token) above the true value.
+            assert!(hi <= x + x / 4 + 1, "{x} -> {hi}");
+        }
+        // Monotonic.
+        for x in 1..10_000u64 {
+            assert!(Lengths::bucket(x) >= Lengths::bucket(x - 1));
+        }
+    }
+
+    #[test]
+    fn quantiles_of_a_uniform_sample() {
+        let mut h = Lengths::new();
+        assert_eq!(h.quantile(500), None);
+        for x in 1..=1_000 {
+            h.add(x);
+        }
+        for (q, want) in [(500, 500u64), (900, 900), (990, 990)] {
+            let got = h.quantile(q).unwrap();
+            assert!(got >= want && got <= want + want / 4 + 1, "p{q}: {got}");
+        }
+        assert_eq!(
+            h.quantile(1000).unwrap(),
+            Lengths::upper(Lengths::bucket(1_000))
+        );
+    }
+
+    #[test]
+    fn decay_follows_a_shift() {
+        let mut h = Lengths::new();
+        for _ in 0..20_000 {
+            h.add(100);
+        }
+        for _ in 0..20_000 {
+            h.add(1_000);
+        }
+        let p50 = h.quantile(500).unwrap();
+        assert!(p50 >= 1_000, "median still at the old length: {p50}");
     }
 }
 
