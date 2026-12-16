@@ -759,7 +759,8 @@ mod tests {
             },
             &|_| {},
         );
-        assert_eq!(s.rows.len(), 3);
+        assert_eq!(s.rows.len(), modes().len());
+        assert!(s.rows.iter().any(|r| r.accounting == "reserve_p90"));
         assert_eq!(s.balance.len(), 3);
         let res = s
             .rows
