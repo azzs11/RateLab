@@ -86,7 +86,7 @@ impl LlmSize {
     /// The published sizes.
     pub fn full() -> Self {
         Self {
-            seeds: 5,
+            seeds: 10,
             real_minutes: 5,
             synthetic_secs: 3_600,
         }

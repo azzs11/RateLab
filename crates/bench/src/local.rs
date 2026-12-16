@@ -41,7 +41,7 @@ impl SuiteSize {
         Self {
             name: "full".to_owned(),
             scenario_secs: 30,
-            seeds: 5,
+            seeds: 10,
             latency_samples: 20_000,
             runs: 5,
             checks_per_thread: 200_000,

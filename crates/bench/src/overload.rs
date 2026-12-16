@@ -51,7 +51,7 @@ impl OverloadSize {
     pub fn full() -> Self {
         Self {
             run_secs: 12,
-            sim_seeds: 5,
+            sim_seeds: 10,
             real_seeds: 3,
         }
     }

@@ -41,7 +41,7 @@ impl StrategySize {
         Self {
             name: "full".to_owned(),
             secs: 20,
-            seeds: 5,
+            seeds: 10,
             nodes: vec![1, 3, 8],
         }
     }
@@ -447,6 +447,10 @@ pub struct Dominance {
     pub by_calls: f64,
     /// The target's store calls per 1,000 decisions.
     pub calls: f64,
+    /// Whether the win holds over seeds: on each axis the other strategy is not
+    /// significantly worse, and on at least one it is significantly better (paired
+    /// sign-flip test, p < 0.05). `None` when per-seed values are missing.
+    pub significant: Option<bool>,
 }
 
 /// Strategies that beat `target` on both axes (fewer or equal calls and lower error, or
@@ -469,11 +473,24 @@ pub fn dominated_by(rows: &[StrategyRow], target: &str) -> Vec<Dominance> {
                     error: te,
                     by_calls: oc,
                     calls: tc,
+                    significant: significance(o, t),
                 });
             }
         }
     }
     out
+}
+
+/// See [`Dominance::significant`].
+fn significance(o: &StrategyRow, t: &StrategyRow) -> Option<bool> {
+    let calls = crate::stats::paired(&o.calls_per_1k.values, &t.calls_per_1k.values);
+    let error = crate::stats::paired(&o.error_pct.values, &t.error_pct.values);
+    // A strategy with identical values on every seed (e.g. zero store calls) gives a
+    // zero difference; treat an exactly-equal axis as "not worse".
+    let (calls, error) = (calls?, error?);
+    let not_worse = !calls.a_higher() && !error.a_higher();
+    let better = calls.a_lower() || error.a_lower();
+    Some(not_worse && better)
 }
 
 #[cfg(test)]
