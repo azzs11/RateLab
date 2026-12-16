@@ -329,6 +329,96 @@ pub struct Scenario {
     /// The busiest tenant's output balance over the first ten minutes, seed 1:
     /// `(accounting, [(seconds, units)])`.
     pub balance: Vec<(String, Vec<(f64, i64)>)>,
+    /// The same budgets shared by [`CLUSTER_NODES`] gateway nodes (absent in older
+    /// files).
+    #[serde(default)]
+    pub cluster: Vec<ClusterRow>,
+}
+
+/// Gateway nodes in the cluster experiment.
+pub const CLUSTER_NODES: usize = 3;
+/// Accounting modes in the cluster experiment.
+pub const CLUSTER_MODES: [Accounting; 2] = [
+    Accounting::AdmitThenReconcile,
+    Accounting::ReserveQuantile { per_mille: 900 },
+];
+
+/// One way of sharing a token budget across nodes, one accounting mode, one placement.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClusterRow {
+    /// `central`, `local_split`, `leasing_NNpct` or `async_sync_NNms`.
+    pub strategy: String,
+    /// Accounting label.
+    pub accounting: String,
+    /// `uniform` or `skewed` (80% of requests on one node).
+    pub placement: String,
+    /// How many fewer requests were admitted than by the length-knowing oracle, %.
+    pub wrongly_blocked_pct: Summary,
+    /// Admitted minus admitted by one node with the same accounting, % of requests
+    /// (positive: the cluster let more through).
+    pub vs_single_pct: Summary,
+    /// Output served beyond the tenants' budgets, % of output served.
+    pub overspend_pct: Summary,
+    /// Most output a tenant got in one window, × the limit.
+    pub worst_window: Summary,
+    /// Store operations per 1,000 requests.
+    pub store_ops_per_1k: Summary,
+    /// p99 time a request waited for its decision, ms.
+    pub p99_wait_ms: Summary,
+}
+
+fn cluster_rows(
+    per_seed: &[(Vec<LlmRequest>, TokenRun)],
+    output: u64,
+    max_out: [u64; 2],
+) -> Vec<ClusterRow> {
+    use sim::token_cluster::{TokenClusterConfig, TokenStrategy, place, run as run_cluster};
+    let window = Duration::from_secs(WINDOW_SECS);
+    let mut rows = Vec::new();
+    for placement in ["uniform", "skewed"] {
+        for acc in CLUSTER_MODES {
+            // The cluster model enforces only the output budget, so compare with a
+            // single node that also ignores input.
+            let p = policy(acc, u64::MAX / 4, output, max_out, window);
+            for strategy in TokenStrategy::DEFAULTS {
+                let mut cols: [Vec<f64>; 6] = Default::default();
+                for (seed, (reqs, oracle)) in per_seed.iter().enumerate() {
+                    let seed = seed as u64 + 1;
+                    let hot = (placement == "skewed").then_some(80);
+                    let nodes = place(reqs.len(), CLUSTER_NODES, hot, seed);
+                    let mut c = TokenClusterConfig::new(CLUSTER_NODES);
+                    c.seed = seed;
+                    let r = run_cluster(strategy, &p, &MODELS, reqs, &nodes, streaming(1), &c);
+                    let single = run(&p, &MODELS, reqs, streaming(1), None);
+                    let duration = Duration::from_nanos(reqs.last().map_or(0, |x| x.at.0));
+                    let m = measure(&p, &MODELS, reqs, &r.run, duration);
+                    let n = reqs.len().max(1) as f64;
+                    let adm =
+                        |t: &TokenRun| t.outcomes.iter().filter(|o| o.admitted).count() as f64;
+                    let mut waits = r.wait_ns.clone();
+                    waits.sort_unstable();
+                    cols[0].push(wrongly_blocked_pct(&r.run, oracle));
+                    cols[1].push((adm(&r.run) - adm(&single)) * 100.0 / n);
+                    cols[2].push(m.overspend_pct);
+                    cols[3].push(m.worst_window);
+                    cols[4].push(r.store_ops as f64 * 1_000.0 / n);
+                    cols[5].push(crate::stats::percentile(&waits, 99.0) as f64 / 1e6);
+                }
+                rows.push(ClusterRow {
+                    strategy: strategy.label(),
+                    accounting: acc.label(),
+                    placement: placement.to_owned(),
+                    wrongly_blocked_pct: Summary::of(&cols[0]),
+                    vs_single_pct: Summary::of(&cols[1]),
+                    overspend_pct: Summary::of(&cols[2]),
+                    worst_window: Summary::of(&cols[3]),
+                    store_ops_per_1k: Summary::of(&cols[4]),
+                    p99_wait_ms: Summary::of(&cols[5]),
+                });
+            }
+        }
+    }
+    rows
 }
 
 fn mean_outputs(reqs: &[LlmRequest]) -> Vec<(String, f64)> {
@@ -368,6 +458,7 @@ pub fn scenario(
     let mut balance = Vec::new();
     let mut span = 0.0;
     let mut n = 0;
+    let mut per_seed = Vec::new();
     for seed in 1..=seeds {
         step(&format!("{name}: seed {seed}"));
         let reqs = if seed == 1 { first.clone() } else { make(seed) };
@@ -379,6 +470,21 @@ pub fn scenario(
         oracle_blocked.push(
             oracle.outcomes.iter().filter(|o| !o.admitted).count() as f64 * 100.0
                 / reqs.len().max(1) as f64,
+        );
+        // The oracle without the input limit, for the output-only cluster model.
+        let op_out = policy(
+            Accounting::ReserveMax,
+            u64::MAX / 4,
+            output,
+            max_out,
+            window,
+        );
+        let oracle_out = run(
+            &op_out,
+            &MODELS,
+            &oracle_requests(&reqs),
+            streaming(1),
+            None,
         );
         for (k, &a) in modes.iter().enumerate() {
             let p = policy(a, input, output, max_out, window);
@@ -397,7 +503,10 @@ pub fn scenario(
                 ));
             }
         }
+        per_seed.push((reqs, oracle_out));
     }
+    step(&format!("{name}: {CLUSTER_NODES} gateway nodes"));
+    let cluster = cluster_rows(&per_seed, output, max_out);
     Scenario {
         name: name.to_owned(),
         description: description.to_owned(),
@@ -411,6 +520,7 @@ pub fn scenario(
             .map(|(m, x)| ((*m).to_owned(), x))
             .collect(),
         mean_output: mean_outputs(&first),
+        cluster,
         oracle_blocked_pct: Summary::of(&oracle_blocked),
         rows: modes
             .iter()

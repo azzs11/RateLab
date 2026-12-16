@@ -43,6 +43,7 @@ pub mod overload;
 pub mod patterns;
 pub mod replay;
 mod scenarios;
+pub mod token_cluster;
 pub mod tokens;
 pub use scenarios::{diurnal, flash_crowd, merge, on_off, pareto, poisson};
 

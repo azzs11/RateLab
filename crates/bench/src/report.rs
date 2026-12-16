@@ -830,6 +830,41 @@ fn quantile_frontier(md: &mut String, sc: &crate::llm::Scenario) {
     md.push('\n');
 }
 
+/// The same budgets shared by several gateway nodes.
+fn cluster_table(md: &mut String, sc: &crate::llm::Scenario) {
+    if sc.cluster.is_empty() {
+        return;
+    }
+    let _ = write!(
+        md,
+        "**{} gateway nodes sharing the output budgets** (simulated, 250 µs + up to 250 µs \
+         one way to the store; only the output budget is enforced, so the single-node \
+         reference ignores input too). *Vs one node* is admitted requests minus those one \
+         node with the same accounting admitted, % of requests. *Skewed* sends 80% of \
+         requests to one node. Leasing nodes return a tenant's leftover lease after 1 s \
+         without a request.\n\n\
+         | Placement | Accounting | Strategy | Wrongly blocked % | Vs one node % | Overspend % | Worst window × limit | Store ops / 1k requests | p99 wait ms |\n\
+         |---|---|---|---:|---:|---:|---:|---:|---:|\n",
+        crate::llm::CLUSTER_NODES
+    );
+    for r in &sc.cluster {
+        let _ = writeln!(
+            md,
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            r.placement,
+            r.accounting,
+            r.strategy,
+            spread(&r.wrongly_blocked_pct, 2),
+            spread(&r.vs_single_pct, 2),
+            spread(&r.overspend_pct, 3),
+            spread(&r.worst_window, 2),
+            spread(&r.store_ops_per_1k, 0),
+            spread(&r.p99_wait_ms, 2)
+        );
+    }
+    md.push('\n');
+}
+
 fn llm_section(md: &mut String, l: &LlmResults) {
     let azure = l.scenarios.iter().find(|s| s.name == "azure_2023");
     let _ = write!(
@@ -915,6 +950,7 @@ fn llm_section(md: &mut String, l: &LlmResults) {
         }
         md.push('\n');
         quantile_frontier(md, sc);
+        cluster_table(md, sc);
     }
     if azure.is_some() {
         let _ = writeln!(
