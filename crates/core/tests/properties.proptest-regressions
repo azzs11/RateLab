@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e8348bbc2bd31351b5c5d0eb36b549708527e6ce3548883b2d0d1ef1a7986210 # shrinks to a = TokenBucket, limit = 2, window_ns = 69312, reqs = [(0, 1), (2584, 2), (39546, 2), (1507601, 2), (858998, 2)]
