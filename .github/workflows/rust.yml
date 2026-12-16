@@ -40,6 +40,74 @@ jobs:
           exit 1
         fi
 
+  properties:
+    name: Property tests (long run)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - uses: Swatinem/rust-cache@v2
+
+    # The default run (256 cases) is part of `cargo test`; this one searches harder.
+    - name: Algorithms, token budgets and the log parser, 20,000 cases each
+      env:
+        PROPTEST_CASES: "20000"
+      run: |
+        cargo test --locked --release -p ratelab --test properties
+        cargo test --locked --release -p ratelab-cli --test parser_never_panics
+
+  miri:
+    name: Miri (undefined behaviour in ratelab and its dependencies)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install nightly Rust with Miri
+      uses: dtolnay/rust-toolchain@nightly
+      with:
+        components: miri
+
+    # ratelab forbids unsafe, but DashMap and its locks use it; Miri checks the
+    # library's unit tests (shared state, concurrent maps) under its interpreter.
+    - name: Library unit tests under Miri
+      env:
+        MIRIFLAGS: -Zmiri-strict-provenance
+      run: cargo miri test --locked -p ratelab --lib
+
+  coverage:
+    name: Coverage (ratelab)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: llvm-tools-preview
+
+    - uses: Swatinem/rust-cache@v2
+
+    - name: Install cargo-llvm-cov
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-llvm-cov
+
+    - name: Line coverage of the core crate, 90% required
+      run: cargo llvm-cov --locked -p ratelab --fail-under-lines 90 --summary-only
+
+  deny:
+    name: Supply chain (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - uses: EmbarkStudios/cargo-deny-action@v2
+      with:
+        command: check advisories licenses bans sources
+
   msrv:
     name: MSRV (1.89)
     runs-on: ubuntu-latest

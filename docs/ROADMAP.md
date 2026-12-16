@@ -20,6 +20,7 @@ order: **0 → 1 → 2 → 3 → 6 → 4 → 5 → 7 → 8**.
 | 6 | Playground + UI | Compile the algorithms to WASM for an in-browser playground, and rebuild the dashboard on real, measured data. |
 | 7 | Publish crate | The core crate as `ratelab` on crates.io with a runnable example for every public function, an Axum example app and the `ratelab` command line. |
 | 8 | Story / report | Write up the method and the measured results. |
+| 9 | Rigor and research gaps | 95% intervals and paired significance tests over 10 seeds; property tests, Miri, coverage and cargo-deny in CI; partitions and crashes in the simulator; two open questions from 2024–2026 papers (percentile reservation for LLM tokens, token budgets across gateways). See [RESEARCH.md](RESEARCH.md). |
 
 ## Rules
 

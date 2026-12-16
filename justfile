@@ -15,6 +15,15 @@ test:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
 
+# Longer property-test runs, Miri on the core crate, coverage and supply chain checks
+# (needs nightly with miri, cargo-llvm-cov and cargo-deny installed).
+verify:
+    PROPTEST_CASES=20000 cargo test --release -p ratelab --test properties
+    PROPTEST_CASES=20000 cargo test --release -p ratelab-cli --test parser_never_panics
+    MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly miri test -p ratelab --lib
+    cargo llvm-cov -p ratelab --fail-under-lines 90 --summary-only
+    cargo deny check advisories licenses bans sources
+
 # The tests that start Redis with testcontainers (needs Docker).
 test-docker:
     cargo test --workspace -- --ignored

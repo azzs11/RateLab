@@ -24,7 +24,8 @@ benchmark, on simulated, real-cluster and real-traffic runs.
   <a href="results/RESULTS.md">Full results</a> ·
   <a href="https://crates.io/crates/ratelab">crates.io</a> ·
   <a href="https://docs.rs/ratelab">API docs</a> ·
-  <a href="docs/GUIDE.md">Guide</a>
+  <a href="docs/GUIDE.md">Guide</a> ·
+  <a href="docs/RESEARCH.md">Research notes</a>
 </p>
 
 ---
@@ -189,11 +190,25 @@ results, generated from the same result files, so its numbers always match these
 - **Overload:** the backend is a model (a worker pool with random service times), and
   the real run drives the Axum router in-process, without a network, so it measures the
   limiter and the server rather than a deployment.
+- **LLM tokens on a cluster:** simulated only (output budget, fixed-delay network),
+  not yet checked against a real multi-node gateway.
 - **Latency on macOS:** the clock ticks too coarsely to time one call, so latency is
   timed in batches of calls (see RESULTS.md).
 
+## Research
+
+[docs/RESEARCH.md](docs/RESEARCH.md) maps open questions from recent papers
+(2024–2026) to what Ratelab measures, says how the claims are made reliable (10 seeds,
+95% intervals, paired significance tests, property tests, Miri, an exact oracle), and
+lists threats to validity. Two of those open questions are answered here so far:
+reserving a learned percentile of answer lengths, and token budgets shared by several
+gateways.
+
 ## Roadmap
 
+- **Next research steps** (ranked in [docs/RESEARCH.md](docs/RESEARCH.md#next-ranked-by-value-to-the-claims)):
+  a sweep over limit tightness, token budgets on a real multi-node gateway, changing
+  provider limits, client retry behaviour, and fairness beyond token counts.
 - **Multi-tier limits:** per user, IP, endpoint and global limits combined, from a
   policy file with hot reload.
 - **Stretch:** an Envoy-compatible gRPC rate limit service, a multi-region mode, and a
