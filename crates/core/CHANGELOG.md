@@ -5,6 +5,12 @@ All notable changes to the `ratelab` crate. The format follows
 [Semantic Versioning](https://semver.org/); `cargo semver-checks` runs before each
 release.
 
+## Unreleased
+
+- `admission`: `AdmissionController`, a queue per tenant in front of a concurrency limit,
+  with fair queueing by requests or by backend time and CoDel shedding.
+- Links point to the repository's new address.
+
 ## 0.1.0
 
 First release.

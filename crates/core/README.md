@@ -61,6 +61,9 @@ assert!(limiter.check("alice", Cost::ONE).allowed);
 - **[`concurrency`]:** limits on requests *in flight*, static, AIMD or Gradient2, which
   shed overload with a fast refusal instead of letting queues grow past every
   deadline.
+- **[`admission`]:** a queue per tenant in front of such a limit. The tenant that used the
+  least of the backend goes next, and a queue that does not drain is shed (CoDel), so one
+  noisy tenant cannot take the places of the others.
 - **[`tokens`]:** input and output token budgets for LLM traffic, with three ways to
   charge for an answer that has not been written yet: estimate only, reserve the
   maximum, or admit then reconcile (carrying any shortfall as debt).
@@ -97,9 +100,9 @@ Every claim about accuracy and cost above is measured by the project's reproduci
 benchmark, including real traffic, a real Redis cluster and a real LLM trace. Results,
 method and an interactive playground that runs this crate in the browser:
 
-- Results: <https://github.com/azzs11/distributed-rate-limiter/blob/main/results/RESULTS.md>
-- Playground: <https://azzs11.github.io/distributed-rate-limiter/>
-- Source: <https://github.com/azzs11/distributed-rate-limiter>
+- Results: <https://github.com/azzs11/RateLab/blob/main/results/RESULTS.md>
+- Playground: <https://azzs11.github.io/RateLab/>
+- Source: <https://github.com/azzs11/RateLab>
 
 Licensed under MIT.
 
@@ -114,6 +117,7 @@ Licensed under MIT.
 [`ManualClock`]: https://docs.rs/ratelab/latest/ratelab/clock/struct.ManualClock.html
 [`MonotonicClock`]: https://docs.rs/ratelab/latest/ratelab/clock/struct.MonotonicClock.html
 [`concurrency`]: https://docs.rs/ratelab/latest/ratelab/concurrency/index.html
+[`admission`]: https://docs.rs/ratelab/latest/ratelab/admission/index.html
 [`tokens`]: https://docs.rs/ratelab/latest/ratelab/tokens/index.html
 [`strategies`]: https://docs.rs/ratelab/latest/ratelab/strategies/index.html
 [`CircuitBreaker`]: https://docs.rs/ratelab/latest/ratelab/breaker/struct.CircuitBreaker.html
