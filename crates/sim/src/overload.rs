@@ -9,7 +9,9 @@
 //! requests nobody is waiting for.
 //!
 //! A [`ConcurrencyLimiter`] in front sheds requests above its limit at once (`503`)
-//! and learns from every answered request.
+//! and learns from every answered request. [`run_with`] takes any other policy as a
+//! [`Door`]; [`crate::tenants`] has the ones that keep requests waiting or treat
+//! tenants fairly.
 //!
 //! ```
 //! use ratelab::concurrency::{Concurrency, ConcurrencyLimiter};
@@ -147,6 +149,8 @@ pub struct Request {
     pub at: Nanos,
     /// Worker time it needs.
     pub service: Duration,
+    /// Who sent it.
+    pub tenant: u32,
 }
 
 /// Poisson arrivals at the configured rate, each with a service time of half the mean
@@ -188,6 +192,7 @@ pub fn requests(seed: u64, config: &OverloadConfig) -> Vec<Request> {
             out.push(Request {
                 at: Nanos(now),
                 service: Duration::from_nanos(service),
+                tenant: 0,
             });
         }
     }
@@ -198,7 +203,7 @@ pub fn requests(seed: u64, config: &OverloadConfig) -> Vec<Request> {
 pub enum Status {
     /// `200`, within the deadline.
     Ok,
-    /// `503`: shed by the concurrency limit.
+    /// `503` or `429`: turned away by the policy.
     Shed,
     /// `504`: not done by the deadline.
     Timeout,
@@ -217,12 +222,77 @@ pub struct Served {
     pub limit: Option<usize>,
 }
 
+/// What a [`Door`] decided about request `0` (an index into the run's requests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Send it to the backend now.
+    Admit(usize),
+    /// Turn it away.
+    Shed(usize),
+}
+
+/// The policy in front of the backend. A request that is in none of the decisions waits.
+pub trait Door {
+    /// Request `i` arrives.
+    fn arrive(&mut self, now: Nanos, i: usize, request: &Request) -> Vec<Decision>;
+    /// Admitted request `i` ended after `took` in the backend. Not called for requests
+    /// that were shed.
+    fn finish(
+        &mut self,
+        now: Nanos,
+        i: usize,
+        took: Duration,
+        completion: Completion,
+    ) -> Vec<Decision>;
+    /// The current concurrency limit, if there is one.
+    fn limit(&self) -> Option<usize>;
+    /// A request still waiting after this long is answered `503`.
+    fn max_wait(&self) -> Option<Duration> {
+        None
+    }
+}
+
+/// Admits up to the limiter's limit and sheds the rest at once; no limiter admits all.
+struct LimiterDoor<'a> {
+    limiter: Option<&'a ConcurrencyLimiter>,
+    tickets: Vec<Option<Ticket>>,
+}
+
+impl Door for LimiterDoor<'_> {
+    fn arrive(&mut self, _: Nanos, i: usize, _: &Request) -> Vec<Decision> {
+        let ticket = self.limiter.map(ConcurrencyLimiter::try_acquire);
+        if ticket == Some(None) {
+            return vec![Decision::Shed(i)];
+        }
+        self.tickets[i] = ticket.flatten();
+        vec![Decision::Admit(i)]
+    }
+
+    fn finish(
+        &mut self,
+        now: Nanos,
+        i: usize,
+        took: Duration,
+        completion: Completion,
+    ) -> Vec<Decision> {
+        if let (Some(l), Some(t)) = (self.limiter, self.tickets[i].take()) {
+            l.release(t, now, took, completion);
+        }
+        Vec::new()
+    }
+
+    fn limit(&self) -> Option<usize> {
+        self.limiter.map(ConcurrencyLimiter::limit)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Event {
     Workers(usize),
     Arrive(usize),
     Finish(usize),
     Deadline(usize),
+    GiveUp(usize),
 }
 
 /// Runs `requests` (sorted by time) against the backend, behind `limiter` if given.
@@ -246,7 +316,64 @@ pub fn run(
     requests: &[Request],
     limiter: Option<&ConcurrencyLimiter>,
 ) -> Vec<Served> {
+    run_with(
+        config,
+        requests,
+        &mut LimiterDoor {
+            limiter,
+            tickets: (0..requests.len()).map(|_| None).collect(),
+        },
+    )
+}
+
+/// Where a request is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Not in the backend: about to arrive, or waiting at the door.
+    Outside,
+    /// In the backend since this time (queued there or on a worker).
+    Backend(u64),
+    /// Answered. A late one may still be using a worker.
+    Answered,
+}
+
+/// Runs `requests` (sorted by time) against the backend, behind any [`Door`].
+/// Returns one [`Served`] per request, in the same order.
+///
+/// The server answers `504` when a request has been in the backend for the deadline. The
+/// client counts from when it sent the request, so time spent waiting at the door can
+/// also turn a `200` into a [`Status::Timeout`].
+///
+/// ```
+/// # use sim::overload::{Decision, Door, OverloadConfig, Request, Status, requests, run_with};
+/// # use ratelab::{Nanos, concurrency::Completion};
+/// # use std::time::Duration;
+/// /// Turns every second request away.
+/// struct EveryOther;
+/// impl Door for EveryOther {
+///     fn arrive(&mut self, _: Nanos, i: usize, _: &Request) -> Vec<Decision> {
+///         vec![if i % 2 == 0 { Decision::Admit(i) } else { Decision::Shed(i) }]
+///     }
+///     fn finish(&mut self, _: Nanos, _: usize, _: Duration, _: Completion) -> Vec<Decision> {
+///         Vec::new()
+///     }
+///     fn limit(&self) -> Option<usize> {
+///         None
+///     }
+/// }
+/// let c = OverloadConfig {
+///     duration: Duration::from_secs(1),
+///     deadline: Duration::from_millis(100),
+///     service_mean: Duration::from_millis(10),
+///     load: vec![(Duration::ZERO, 50)],
+///     workers: vec![(Duration::ZERO, 4)],
+/// };
+/// let served = run_with(&c, &requests(1, &c), &mut EveryOther);
+/// assert_eq!((served[0].status, served[1].status), (Status::Ok, Status::Shed));
+/// ```
+pub fn run_with(config: &OverloadConfig, requests: &[Request], door: &mut dyn Door) -> Vec<Served> {
     let deadline = Nanos::from_duration(config.deadline).0;
+    let max_wait = door.max_wait().map(|d| Nanos::from_duration(d).0);
     let mut heap: BinaryHeap<Reverse<(u64, u64, Event)>> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut push = |heap: &mut BinaryHeap<_>, at: u64, e: Event| {
@@ -260,61 +387,78 @@ pub fn run(
         push(&mut heap, r.at.0, Event::Arrive(i));
     }
 
-    let mut served: Vec<Option<Served>> = vec![None; requests.len()];
-    let mut tickets: Vec<Option<Ticket>> = (0..requests.len()).map(|_| None).collect();
-    let mut limits: Vec<Option<usize>> = vec![None; requests.len()];
-    let mut workers = 0usize;
-    let mut busy = 0usize;
+    // Unanswered until proven otherwise.
+    let mut served: Vec<Served> = requests
+        .iter()
+        .map(|r| Served {
+            at: r.at,
+            latency: config.deadline,
+            status: Status::Timeout,
+            limit: None,
+        })
+        .collect();
+    let mut stage = vec![Stage::Outside; requests.len()];
+    let (mut workers, mut busy) = (0usize, 0usize);
     let mut queue: VecDeque<usize> = VecDeque::new();
 
-    let answer = |served: &mut Vec<Option<Served>>,
-                  tickets: &mut Vec<Option<Ticket>>,
-                  limits: &[Option<usize>],
-                  i: usize,
-                  now: u64,
-                  status: Status| {
-        let latency = Duration::from_nanos(now - requests[i].at.0);
-        if let (Some(l), Some(t)) = (limiter, tickets[i].take()) {
-            let completion = match status {
-                Status::Ok => Completion::Success,
-                _ => Completion::Dropped,
-            };
-            l.release(t, Nanos(now), latency, completion);
-        }
-        served[i] = Some(Served {
-            at: requests[i].at,
-            latency,
-            status,
-            limit: limits[i],
-        });
-    };
-
     while let Some(Reverse((now, _, event))) = heap.pop() {
+        let since_sent = |i: usize| Duration::from_nanos(now - requests[i].at.0);
+        let mut decisions = VecDeque::new();
         match event {
             Event::Workers(n) => workers = n,
             Event::Arrive(i) => {
-                limits[i] = limiter.map(ConcurrencyLimiter::limit);
-                match limiter.map(ConcurrencyLimiter::try_acquire) {
-                    Some(None) => {
-                        answer(&mut served, &mut tickets, &limits, i, now, Status::Shed);
-                        continue;
+                served[i].limit = door.limit();
+                decisions.extend(door.arrive(Nanos(now), i, &requests[i]));
+                if let Some(wait) = max_wait {
+                    push(&mut heap, now.saturating_add(wait), Event::GiveUp(i));
+                }
+            }
+            Event::GiveUp(i) => {
+                if stage[i] == Stage::Outside {
+                    stage[i] = Stage::Answered;
+                    served[i].status = Status::Shed;
+                    served[i].latency = since_sent(i);
+                }
+            }
+            Event::Finish(i) | Event::Deadline(i) => {
+                let done = matches!(event, Event::Finish(_));
+                busy -= usize::from(done);
+                if let Stage::Backend(since) = stage[i] {
+                    stage[i] = Stage::Answered;
+                    served[i].latency = since_sent(i);
+                    if done && served[i].latency <= config.deadline {
+                        served[i].status = Status::Ok;
                     }
-                    Some(t) => tickets[i] = t,
-                    None => {}
-                }
-                queue.push_back(i);
-                push(&mut heap, now.saturating_add(deadline), Event::Deadline(i));
-            }
-            Event::Finish(i) => {
-                busy -= 1;
-                if served[i].is_none() {
-                    answer(&mut served, &mut tickets, &limits, i, now, Status::Ok);
+                    let completion = if done {
+                        Completion::Success
+                    } else {
+                        Completion::Dropped
+                    };
+                    let took = Duration::from_nanos(now - since);
+                    decisions.extend(door.finish(Nanos(now), i, took, completion));
                 }
             }
-            Event::Deadline(i) => {
-                if served[i].is_none() {
-                    answer(&mut served, &mut tickets, &limits, i, now, Status::Timeout);
+        }
+        while let Some(decision) = decisions.pop_front() {
+            match decision {
+                Decision::Admit(i) if stage[i] == Stage::Outside => {
+                    stage[i] = Stage::Backend(now);
+                    queue.push_back(i);
+                    push(&mut heap, now.saturating_add(deadline), Event::Deadline(i));
                 }
+                // Its client was told 503 a moment ago: hand the slot straight back.
+                Decision::Admit(i) => decisions.extend(door.finish(
+                    Nanos(now),
+                    i,
+                    Duration::ZERO,
+                    Completion::Ignored,
+                )),
+                Decision::Shed(i) if stage[i] == Stage::Outside => {
+                    stage[i] = Stage::Answered;
+                    served[i].status = Status::Shed;
+                    served[i].latency = since_sent(i);
+                }
+                Decision::Shed(_) => {}
             }
         }
         // The backend does not know about deadlines: queued work is always done.
@@ -326,17 +470,6 @@ pub fn run(
         }
     }
     served
-        .into_iter()
-        .zip(requests)
-        .map(|(s, r)| {
-            s.unwrap_or(Served {
-                at: r.at,
-                latency: config.deadline,
-                status: Status::Timeout,
-                limit: None,
-            })
-        })
-        .collect()
 }
 
 /// One time bucket of a run.
@@ -383,7 +516,7 @@ pub struct OverloadMetrics {
     pub series: Vec<Bucket>,
 }
 
-fn percentile_ms(sorted_ns: &[u64], p: f64) -> f64 {
+pub(crate) fn percentile_ms(sorted_ns: &[u64], p: f64) -> f64 {
     if sorted_ns.is_empty() {
         return 0.0;
     }
