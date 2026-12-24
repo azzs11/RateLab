@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 
-// BASE_PATH is "/distributed-rate-limiter/" on GitHub Pages and "/" everywhere else.
+// BASE_PATH is "/RateLab/" on GitHub Pages and "/" everywhere else.
 export default defineConfig({
   base: process.env.BASE_PATH ?? "/",
   build: {

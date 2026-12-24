@@ -7,7 +7,7 @@ import { masthead } from "../components/masthead";
 import { fmtInt, fmtNum, fmtPct, fmtRate, pretty } from "../lib/format";
 import { goodputChart, type GoodputLine } from "../components/goodput";
 
-const REPO = "https://github.com/azzs11/distributed-rate-limiter";
+const REPO = "https://github.com/azzs11/RateLab";
 
 interface Local {
   machine: Machine;

@@ -22,7 +22,7 @@ import { fmtInt, fmtPct, pretty } from "../lib/format";
 import { choose, howTo, scrub, sentence } from "../lib/inline";
 import { wasm, type Core } from "../lib/wasm";
 
-const REPO = "https://github.com/azzs11/distributed-rate-limiter";
+const REPO = "https://github.com/azzs11/RateLab";
 
 const ALGORITHMS: { name: string; state: string }[] = [
   { name: "token_bucket", state: "a level and a timestamp" },

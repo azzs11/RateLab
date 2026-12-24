@@ -7,7 +7,7 @@
 import { chromium } from "@playwright/test";
 
 const out = process.argv[2];
-const base = process.argv[3] ?? "http://localhost:4173/distributed-rate-limiter/";
+const base = process.argv[3] ?? "http://localhost:4173/RateLab/";
 if (!out) {
   console.error("usage: readme-animation.mjs <frames-dir> [base-url]");
   process.exit(2);

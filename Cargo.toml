@@ -7,7 +7,7 @@ version = "0.6.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
-repository = "https://github.com/azzs11/distributed-rate-limiter"
+repository = "https://github.com/azzs11/RateLab"
 
 [workspace.dependencies]
 # Default features off here; crates that need the real clock enable "std-clock".

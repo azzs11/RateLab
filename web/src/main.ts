@@ -47,7 +47,7 @@ const ROUTES: Route[] = [
   { path: "results", label: "Results", title: "Results", group: "appendix", load: () => import("./views/results") },
 ];
 
-const REPO = "https://github.com/azzs11/distributed-rate-limiter";
+const REPO = "https://github.com/azzs11/RateLab";
 
 const app = document.getElementById("app")!;
 const nav = h("nav", { class: "nav", "aria-label": "Sections" });
