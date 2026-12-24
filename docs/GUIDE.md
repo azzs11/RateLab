@@ -147,6 +147,25 @@ The layer sits outside the rate limit (a shed request spends no quota) and repor
 current limit in `x-drl-concurrency-limit`. Both algorithms follow Netflix's
 `concurrency-limits` library and live in `ratelab::concurrency`, with no I/O.
 
+A concurrency limit protects the backend, not the callers from each other: one that sends
+ten times more requests also takes ten times more of the free places. Add `--fair`, and
+requests above the limit wait briefly instead, in a queue per caller (`AdmissionLayer`,
+`ratelab::admission`):
+
+```bash
+cargo run -p server --bin web-server -- --concurrency gradient2 --fair
+```
+
+- **Who goes next:** the caller that has used the least of the backend's time (start-time
+  fair queueing). A request is charged its caller's average at first and corrected when it
+  finishes.
+- **Who has waited too long:** once a caller's queue is *standing* (its shortest wait stays
+  above 5 ms for 100 ms), its requests that waited over 10 ms are shed. This is CoDel as
+  servers use it (Facebook's folly library). A short burst is let through.
+
+Callers are told apart by API key or address, so the keys must be ones a caller cannot make
+up: somebody who can invent new keys gets a new share with each.
+
 #### Other
 
 - **Simulator** (`crates/sim`): seeded, deterministic traffic (steady Poisson, on/off,
@@ -172,7 +191,7 @@ current limit in `x-drl-concurrency-limit`. Both algorithms follow Netflix's
 
 ## Playground
 
-**[azzs11.github.io/distributed-rate-limiter](https://azzs11.github.io/distributed-rate-limiter/)**
+**[azzs11.github.io/RateLab](https://azzs11.github.io/RateLab/)**
 
 The playground runs the project's own Rust code in the browser (compiled to
 WebAssembly), so every number it shows is computed live by the library, or comes from
@@ -222,8 +241,8 @@ Building it needs the wasm32 target and `wasm-bindgen-cli` at the crate's versio
 ### Build from source
 
 ```bash
-git clone https://github.com/azzs11/distributed-rate-limiter.git
-cd distributed-rate-limiter
+git clone https://github.com/azzs11/RateLab.git
+cd RateLab
 
 cargo build --release
 cargo test --workspace
@@ -323,12 +342,16 @@ and the README's results:
    AIMD and Gradient2 in front of a backend with limited capacity, during a load ramp
    and a capacity change, in the simulator and on the real Tower layer with the same
    requests (`results/overload.json`, about 5 minutes);
-8. `cargo run -p bench --release -- llm`: **LLM tokens**: estimate-only, reserve-max
+8. `cargo run -p bench --release -- fairness`: **overload with tenants**: rate limits,
+   concurrency limits, CoDel and fair queues when ten tenants share that backend and one
+   floods it, sends heavy requests, or the backend shrinks (`results/fairness.json`,
+   about 3 minutes);
+9. `cargo run -p bench --release -- llm`: **LLM tokens**: estimate-only, reserve-max
    and admit-then-reconcile on real requests from the Azure LLM inference trace
    (downloaded into memory, never saved) and on synthetic requests, plus a real-time
    check through the server's layer (`results/llm.json`, about 3 minutes);
-9. `cargo run -p bench --release -- report`: the Markdown and the charts, from the JSON
-   files only.
+10. `cargo run -p bench --release -- report`: the Markdown and the charts, from the JSON
+    files only.
 
 Everything a run needs is removed as soon as it finishes: the downloaded log only ever
 lives in memory, and each Docker run removes its containers, networks, volumes and
@@ -348,6 +371,8 @@ cache).
   min–max.
 - **Overload:** goodput counts answers `200` within the deadline, as a share of what
   the backend could have served; latency is for those answers.
+- **Overload with tenants:** everything is counted in backend time, not requests. A
+  tenant's fair share is worked out per second (max-min) from what every tenant asked for.
 - **Machine:** every result file records the machine, OS, rustc and commit it was
   measured on.
 

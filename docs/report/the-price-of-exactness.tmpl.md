@@ -6,7 +6,7 @@ date: "{{date}}"
 
 # The Price of Exactness in Distributed Rate Limiting
 
-**Akchhya Singh** · {{date}} · <https://github.com/azzs11/distributed-rate-limiter>
+**Akchhya Singh** · {{date}} · <https://github.com/azzs11/RateLab>
 
 > **Abstract.** A rate limit promises at most *L* requests per window. On one machine
 > the promise can be kept exactly; across a cluster it costs a round trip to shared
@@ -42,13 +42,13 @@ described rather than measured. This work measures it. Its contributions are:
    strategies run against the same traffic and are scored against an exact oracle
    (Section 3), with every number in this report generated from the benchmark's result
    files.
-2. **Adaptive quota leasing**, a leasing protocol whose lease size follows each node's
-   demand like a TCP window, measured against the alternatives, including where it
-   loses (Section 4.3).
+2. **Adaptive quota leasing, measured.** Sizing leases by demand is a known technique;
+   we measure one such protocol against the alternatives, including where it loses
+   (Section 4.3).
 3. **A simulator checked against a real cluster**, so that its results can be trusted
    for configurations a laptop cannot run (Section 4.4).
-4. **Two neighbouring problems on the same footing:** adaptive concurrency limits under
-   overload (Section 5) and token budgets for LLM traffic, whose cost is known only
+4. **Two neighbouring problems on the same footing:** adaptive concurrency limits and fair
+   queues under overload (Section 5) and token budgets for LLM traffic, whose cost is known only
    after the answer has streamed (Section 6), the latter on a real production trace.
 
 ## 2. Background
@@ -224,6 +224,26 @@ average, served the most in both scenarios; the static limit answered faster by 
 more away. The real layer and the simulator differed by at most {{ov.gap_pp}} points of
 goodput.
 
+**Tenants.** A concurrency limit protects the backend, not the tenants from each other.
+With {{fair.tenants}} tenants on the same backend, one of which flooded it for a third of
+the run, Gradient2 kept the backend busy but served only
+{{fair.noisy_neighbour.gradient2.served}}% of what the other tenants sent. A rate limit
+per tenant, together 90% of the capacity, protected them and left capacity unused
+({{fair.noisy_neighbour.tenant_rate.goodput}}% goodput); when the backend lost half its
+workers it kept only {{fair.capacity_drop.tenant_rate.goodput}}%, against
+{{fair.capacity_drop.fair_work.goodput}}% for the queues below. Keeping refused requests waiting
+for a moment in a queue per tenant, and serving the tenant that has used the least backend
+time first (start-time fair queueing, with CoDel to shed queues that do not drain), did
+both: {{fair.noisy_neighbour.fair_work.served}}% served at
+{{fair.noisy_neighbour.fair_work.goodput}}% goodput. What is counted matters. When one
+tenant's requests were four times as heavy, counting requests served
+{{fair.heavy_neighbour.fair_requests.served}}% of the others' and counting backend time
+{{fair.heavy_neighbour.fair_work.served}}%. The price is latency: when every tenant sent
+too much, p99 was {{fair.steady.fair_work.p99_ms}} ms with the queues and
+{{fair.steady.gradient2.p99_ms}} ms without, and in no scenario did they answer faster than
+the static limit. The largest gap to the simulator was {{fair.gap_pp}} points of goodput
+or of the worst-off tenant's share.
+
 ## 6. LLM traffic: paying for answers not yet written
 
 An LLM request costs its prompt, known on arrival, and its answer, known only when the
@@ -280,8 +300,10 @@ concurrency-limits library introduced the AIMD and Gradient2 limits measured her
 Envoy's AI gateway charges LLM requests by tokens per model. The IETF RateLimit header
 draft standardises how limits are reported to clients, which the server implements.
 This work's contribution is not a new algorithm in any of these families but a single,
-reproducible measurement across them, and an adaptive leasing protocol evaluated
-honestly against its alternatives.
+reproducible measurement across them. Adaptive lease sizing is prior art too: it is
+patented (US 9,602,364, *Dynamic and adaptive quota shares*). The fair queues combine
+start-time fair queueing (Goyal, Vin and Cheng, 1996), the retroactive charging of 2DFQ
+(Mace et al., SIGCOMM 2016) and the CoDel variant of Facebook's folly library.
 
 ## 9. Conclusion
 
@@ -295,6 +317,6 @@ limit keeps goodput where a fixed rate collapses, and for LLM traffic, charging 
 estimate and reconciling afterwards serves far more requests than reserving the
 worst case.
 
-**Reproducing.** Code, data pipeline and results: <https://github.com/azzs11/distributed-rate-limiter>.
+**Reproducing.** Code, data pipeline and results: <https://github.com/azzs11/RateLab>.
 The library is published as `ratelab` on crates.io, and an interactive version of every
-figure runs in the browser at <https://azzs11.github.io/distributed-rate-limiter/>.
+figure runs in the browser at <https://azzs11.github.io/RateLab/>.

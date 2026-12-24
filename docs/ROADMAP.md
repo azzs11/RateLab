@@ -15,7 +15,7 @@ order: **0 → 1 → 2 → 3 → 6 → 4 → 5 → 7 → 8**.
 | 1 | Workspace, thread safety, Clock | Split into a Cargo workspace, make limiters safe to share across threads, and inject a `Clock` so tests use a mock clock instead of sleeps. |
 | 2 | Truly distributed + honest benchmark | Have the server actually use the Redis backend, and add one reproducible benchmark that measures accuracy as well as speed. |
 | 3 | Coordination strategies + Adaptive Quota Leasing | Compare exact (central store), approximate (local plus periodic sync) and adaptive (leased quota) coordination on the same benchmark. |
-| 4 | Adaptive concurrency | AIMD and Gradient2 concurrency limits as a Tower layer, measured against no limit and a static limit under an overload ramp and a capacity change. |
+| 4 | Adaptive concurrency | AIMD and Gradient2 concurrency limits as a Tower layer, measured against no limit and a static limit under an overload ramp and a capacity change. Then with tenants: CoDel and fair queues against rate and concurrency limits when one tenant floods the backend. |
 | 5 | Token-aware LLM limits | Input and output token budgets with per-model weights; estimate-only, reserve-max and admit-then-reconcile with debt, measured on a real LLM trace. |
 | 6 | Playground + UI | Compile the algorithms to WASM for an in-browser playground, and rebuild the dashboard on real, measured data. |
 | 7 | Publish crate | The core crate as `ratelab` on crates.io with a runnable example for every public function, an Axum example app and the `ratelab` command line. |
