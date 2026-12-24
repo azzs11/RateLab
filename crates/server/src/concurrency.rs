@@ -117,11 +117,11 @@ impl Drop for Slot {
     }
 }
 
-fn limit_value(limit: usize) -> HeaderValue {
+pub(crate) fn limit_value(limit: usize) -> HeaderValue {
     HeaderValue::from(u64::try_from(limit).unwrap_or(u64::MAX))
 }
 
-fn overloaded(limit: usize) -> Response<Body> {
+pub(crate) fn overloaded(limit: usize) -> Response<Body> {
     let body = serde_json::json!({ "error": "overloaded" });
     let mut response = Response::new(Body::from(body.to_string()));
     *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;

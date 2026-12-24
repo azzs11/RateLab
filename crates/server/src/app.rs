@@ -8,8 +8,9 @@
 //! | `GET /api/metrics` | no | |
 //! | everything else | no | the built playground (`web/dist`), if present |
 //!
-//! With [`router_with`], the two limited routes also get a concurrency limit.
+//! With [`router_with`], the two limited routes are also protected from [`Overload`].
 
+use crate::admission::AdmissionLayer;
 use crate::concurrency::ConcurrencyLimitLayer;
 use crate::layer::{Limits, RateLimitLayer, RoutePolicy};
 use axum::extract::State;
@@ -48,13 +49,21 @@ pub fn router(
     router_with(limits, prometheus, web_dir, None)
 }
 
-/// [`router`], with the limited routes also behind a [`ConcurrencyLimitLayer`] when
-/// `concurrency` is given (outside the rate limit, so shed requests spend no quota).
+/// What protects the limited routes from more requests than they can handle.
+pub enum Overload {
+    /// Refuse what is above a concurrency limit.
+    Limit(Arc<ConcurrencyLimiter>),
+    /// Let it wait its turn, fairly between callers.
+    Queue(AdmissionLayer),
+}
+
+/// [`router`], with the limited routes also behind `overload`'s layer when given
+/// (outside the rate limit, so shed requests spend no quota).
 pub fn router_with(
     limits: Arc<Limits>,
     prometheus: Option<PrometheusHandle>,
     web_dir: impl AsRef<Path>,
-    concurrency: Option<Arc<ConcurrencyLimiter>>,
+    overload: Option<Overload>,
 ) -> Router {
     let [public, orders] = route_policies();
     let state = AppState {
@@ -70,9 +79,11 @@ pub fn router_with(
             "/api/orders",
             post(create_order).layer(RateLimitLayer::new(Arc::clone(&limits), orders)),
         );
-    if let Some(limiter) = concurrency {
-        api = api.route_layer(ConcurrencyLimitLayer::new(limiter));
-    }
+    api = match overload {
+        None => api,
+        Some(Overload::Limit(limiter)) => api.route_layer(ConcurrencyLimitLayer::new(limiter)),
+        Some(Overload::Queue(layer)) => api.route_layer(layer),
+    };
     api.route("/health", get(|| async { "ok" }))
         .route("/metrics", get(prometheus_metrics))
         .route("/api/metrics", get(decision_totals))

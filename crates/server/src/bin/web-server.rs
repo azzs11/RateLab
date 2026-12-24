@@ -4,6 +4,7 @@
 //! cargo run -p server --bin web-server                         # in-process limiter
 //! cargo run -p server --bin web-server -- --backend redis      # shared through Redis
 //! cargo run -p server --bin web-server -- --concurrency gradient2  # shed overload with 503
+//! cargo run -p server --bin web-server -- --concurrency gradient2 --fair  # queue fairly first
 //! cargo run -p server --bin web-server -- --llm                  # mock LLM with token limits
 //! ```
 //!
@@ -12,10 +13,13 @@
 use anyhow::{Context, bail};
 use clap::{Parser, ValueEnum};
 use drl_redis_store::{GuardedLimiter, RedisOptions, RedisRateLimiter};
+use ratelab::admission::QueueConfig;
 use ratelab::concurrency::ConcurrencyLimiter;
 use ratelab::{
     Algorithm, BreakerConfig, CircuitBreaker, FailurePolicy, MonotonicClock, RateLimitConfig,
 };
+use server::admission::AdmissionLayer;
+use server::app::Overload;
 use server::backend::Backend;
 use server::layer::Limits;
 use server::strategy::StrategyBackend;
@@ -82,6 +86,10 @@ struct Args {
     /// Requests above it get `503` at once instead of queueing.
     #[arg(long, env = "DRL_CONCURRENCY", default_value = "off")]
     concurrency: String,
+    /// Let requests above the concurrency limit wait briefly, in a queue per caller, and
+    /// share the backend's time equally between callers. Needs `--concurrency`.
+    #[arg(long, env = "DRL_FAIR", default_value_t = false)]
+    fair: bool,
     /// Serve a mock LLM at POST /v1/completions behind a token limit (models `small`
     /// and `large`; `large` costs 3× per input token and 6× per output token).
     #[arg(long, env = "DRL_LLM", default_value_t = false)]
@@ -167,13 +175,28 @@ async fn main() -> anyhow::Result<()> {
     }
     let concurrency = server::concurrency::parse(&args.concurrency).map_err(anyhow::Error::msg)?;
     if let Some(c) = &concurrency {
-        tracing::info!(limit = c.name(), "concurrency limit on the API routes");
+        tracing::info!(
+            limit = c.name(),
+            fair = args.fair,
+            "concurrency limit on the API routes"
+        );
     }
+    let overload = match concurrency {
+        Some(c) if args.fair => Some(Overload::Queue(AdmissionLayer::new(
+            c,
+            QueueConfig::default(),
+        ))),
+        Some(c) => Some(Overload::Limit(Arc::new(ConcurrencyLimiter::new(c)))),
+        None if args.fair => {
+            bail!("--fair needs a limit to queue for: add --concurrency gradient2")
+        }
+        None => None,
+    };
     let mut router = app::router_with(
         Arc::clone(&limits),
         Some(prometheus),
         &args.web_dir,
-        concurrency.map(|c| Arc::new(ConcurrencyLimiter::new(c))),
+        overload,
     );
     if args.llm {
         use ratelab::tokens::{Accounting, ModelPolicy, TokenLimiter, TokenPolicy};
