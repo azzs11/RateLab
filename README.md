@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Rust CI](https://github.com/azzs11/distributed-rate-limiter/actions/workflows/rust.yml/badge.svg)](https://github.com/azzs11/distributed-rate-limiter/actions/workflows/rust.yml)
+[![Rust CI](https://github.com/azzs11/RateLab/actions/workflows/rust.yml/badge.svg)](https://github.com/azzs11/RateLab/actions/workflows/rust.yml)
 [![crates.io](https://img.shields.io/crates/v/ratelab.svg)](https://crates.io/crates/ratelab)
 [![docs.rs](https://img.shields.io/docsrs/ratelab)](https://docs.rs/ratelab)
 ![License](https://img.shields.io/badge/License-MIT-blue)
@@ -10,16 +10,16 @@
 </div>
 
 A Rust rate limiter that measures what exactness costs. Five algorithms, five ways for
-a cluster to share one limit, adaptive concurrency limits for overload and token
-budgets for LLM traffic, all scored against an exact oracle on one reproducible
+a cluster to share one limit, adaptive concurrency limits and fair queues for overload,
+and token budgets for LLM traffic, all scored against an exact oracle on one reproducible
 benchmark, on simulated, real-cluster and real-traffic runs.
 
 <p align="center">
-  <a href="https://azzs11.github.io/distributed-rate-limiter/"><img src="docs/screenshots/playground.png" width="820" alt="The playground's first figure: the boundary attack playing out on a fixed window, a sliding window and GCRA, with the fixed window letting twice the limit through" /></a>
+  <a href="https://azzs11.github.io/RateLab/"><img src="docs/screenshots/playground.png" width="820" alt="The playground's first figure: the boundary attack playing out on a fixed window, a sliding window and GCRA, with the fixed window letting twice the limit through" /></a>
 </p>
 
 <p align="center">
-  <a href="https://azzs11.github.io/distributed-rate-limiter/"><b>Playground</b></a> ·
+  <a href="https://azzs11.github.io/RateLab/"><b>Playground</b></a> ·
   <a href="docs/report/the-price-of-exactness.pdf"><b>Report (PDF)</b></a> ·
   <a href="results/RESULTS.md">Full results</a> ·
   <a href="https://crates.io/crates/ratelab">crates.io</a> ·
@@ -64,6 +64,8 @@ Measured on Apple M5, 10 logical CPUs, 16 GiB RAM, macOS 27.0 (aarch64), rustc 1
 
 **Overload** (real, the server's own concurrency layer): with no limit, a ramp to 3× a backend's capacity kept 27.9% of the possible goodput; Gradient2 kept 95.9%. When the backend lost half its workers and then doubled them, a static limit tuned to the healthy backend kept 75.3% (p99 66 ms) and Gradient2 kept 96.2% (p99 97 ms).
 
+**Overload with tenants** (10 tenants on one backend): while one of them flooded it, Gradient2 alone served 80% of the others' requests; with a fair queue in front it served 100%, at 98% goodput against 77% for a rate limit per tenant. When one tenant's requests were four times as heavy, the others got 61% with Gradient2, 74% counting requests and 87% counting backend time. The price is waiting: p99 145 ms instead of 108 ms there.
+
 **LLM tokens** (28185 real requests from the Azure LLM trace): reserving each request's maximum answer turned away 9.2% of all requests that an oracle knowing every answer's length would have served; admit-then-reconcile turned away 3.9%, with 0.00% overspend and debts repaid in 766 ms on average. Charging an estimate and never correcting it overspent 0.34%.
 
 **3 nodes sharing Redis** (Docker Compose on the same machine): over-admission 1.93% compared with one perfectly coordinated token bucket, 1000 Redis calls per 1,000 decisions, p99 1.37 ms at the client, 122125 requests/s closed-loop.
@@ -97,7 +99,7 @@ concurrency limit in front of it (`cargo run -p axum-api-example`).
 ### The `ratelab` command
 
 ```bash
-cargo install --git https://github.com/azzs11/distributed-rate-limiter ratelab-cli
+cargo install --git https://github.com/azzs11/RateLab ratelab-cli
 
 ratelab simulate --traffic boundary_attack            # every algorithm on one attack
 ratelab simulate --nodes 3 --traffic steady --keys 10 # every coordination strategy
@@ -112,10 +114,11 @@ which the exact rule blocks no more than your target share of requests.
 ### Run the server
 
 ```bash
-git clone https://github.com/azzs11/distributed-rate-limiter.git && cd distributed-rate-limiter
+git clone https://github.com/azzs11/RateLab.git && cd RateLab
 
 cargo run -p server --bin web-server                           # in-process limiter on :3001
 cargo run -p server --bin web-server -- --concurrency gradient2  # also shed overload with 503
+cargo run -p server --bin web-server -- --concurrency gradient2 --fair  # one caller cannot starve the rest
 cargo run -p server --bin web-server -- --llm                  # mock LLM with token limits
 
 curl -i -H 'x-api-key: alice' localhost:3001/api/hello
@@ -162,7 +165,7 @@ just results       # everything; needs Docker; downloads go to memory and are di
 ```
 
 It runs the in-process suite, memory per key, the strategy simulation, a real public
-request log, overload, LLM tokens on a real trace, the 3-node Docker cluster and every
+request log, overload with and without tenants, LLM tokens on a real trace, the 3-node Docker cluster and every
 strategy on that cluster against the simulator, then writes
 [results/RESULTS.md](results/RESULTS.md), the charts and the block above. Each step,
 and the method, is in the [guide](docs/GUIDE.md#reproducing-the-numbers).

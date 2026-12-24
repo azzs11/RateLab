@@ -230,18 +230,18 @@ the run, Gradient2 kept the backend busy but served only
 80% of what the other tenants sent. A rate limit
 per tenant, together 90% of the capacity, protected them and left capacity unused
 (77% goodput); when the backend lost half its
-workers it kept only 40%, against
+workers it kept only 41%, against
 99% for the queues below. Keeping refused requests waiting
 for a moment in a queue per tenant, and serving the tenant that has used the least backend
 time first (start-time fair queueing, with CoDel to shed queues that do not drain), did
 both: 100% served at
-97% goodput. What is counted matters. When one
+98% goodput. What is counted matters. When one
 tenant's requests were four times as heavy, counting requests served
 74% of the others' and counting backend time
-86%. The price is latency: when every tenant sent
-too much, p99 was 153 ms with the queues and
+87%. The price is latency: when every tenant sent
+too much, p99 was 152 ms with the queues and
 89 ms without, and in no scenario did they answer faster than
-the static limit. The largest gap to the simulator was 10.9 points of goodput
+the static limit. The largest gap to the simulator was 10.3 points of goodput
 or of the worst-off tenant's share.
 
 ## 6. LLM traffic: paying for answers not yet written

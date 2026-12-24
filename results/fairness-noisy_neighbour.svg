@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 480" font-family="Inter, system-ui, sans-serif" font-size="13" role="img" aria-label="A tenant floods the backend for the middle third: how the others fare (real)">
+<rect width="760" height="480" fill="#ffffff"/>
+<text x="70" y="28" font-size="15" font-weight="600" fill="#1a1a1a">A tenant floods the backend for the middle third: how the others fare (real)</text>
+<line x1="70" x2="560.0" y1="420.0" y2="420.0" stroke="#e5e5e5"/><text x="62.0" y="424.0" text-anchor="end" fill="#555">0</text>
+<line x1="70" x2="560.0" y1="327.5" y2="327.5" stroke="#e5e5e5"/><text x="62.0" y="331.5" text-anchor="end" fill="#555">25</text>
+<line x1="70" x2="560.0" y1="235.0" y2="235.0" stroke="#e5e5e5"/><text x="62.0" y="239.0" text-anchor="end" fill="#555">50</text>
+<line x1="70" x2="560.0" y1="142.5" y2="142.5" stroke="#e5e5e5"/><text x="62.0" y="146.5" text-anchor="end" fill="#555">75</text>
+<line x1="70" x2="560.0" y1="50.0" y2="50.0" stroke="#e5e5e5"/><text x="62.0" y="54.0" text-anchor="end" fill="#555">100</text>
+<text x="70.0" y="438.0" text-anchor="middle" fill="#555">0</text>
+<text x="159.1" y="438.0" text-anchor="middle" fill="#555">2</text>
+<text x="248.2" y="438.0" text-anchor="middle" fill="#555">4</text>
+<text x="337.3" y="438.0" text-anchor="middle" fill="#555">6</text>
+<text x="426.4" y="438.0" text-anchor="middle" fill="#555">8</text>
+<text x="515.5" y="438.0" text-anchor="middle" fill="#555">10</text>
+<rect x="70" y="50" width="490" height="370" fill="none" stroke="#999"/>
+<text x="315.0" y="462.0" text-anchor="middle" fill="#1a1a1a">Seconds</text>
+<text transform="translate(18 235.0) rotate(-90)" text-anchor="middle" fill="#1a1a1a">Other tenants' requests served, %</text>
+<g><title>none</title><polyline points="70.0,50.0 114.5,50.0 159.1,50.0 203.6,50.0 248.2,363.0 292.7,420.0 337.3,420.0 381.8,420.0 426.4,420.0 470.9,420.0 515.5,420.0 560.0,420.0" fill="none" stroke="#E69F00" stroke-width="2" stroke-dasharray="9 3 2 3" stroke-linejoin="round"/></g>
+<g><title>shared rate</title><polyline points="70.0,50.0 114.5,50.0 159.1,50.0 203.6,50.0 248.2,253.1 292.7,281.2 337.3,274.4 381.8,279.1 426.4,50.3 470.9,50.0 515.5,50.0 560.0,50.0" fill="none" stroke="#56B4E9" stroke-width="2" stroke-dasharray="2 3" stroke-linejoin="round"/></g>
+<g><title>gradient2</title><polyline points="70.0,50.0 114.5,50.0 159.1,50.0 203.6,50.0 248.2,255.4 292.7,264.9 337.3,276.7 381.8,275.1 426.4,51.1 470.9,50.0 515.5,50.0 560.0,50.0" fill="none" stroke="#CC79A7" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round"/></g>
+<g><title>codel</title><polyline points="70.0,50.0 114.5,50.0 159.1,50.0 203.6,50.0 248.2,253.2 292.7,272.1 337.3,281.2 381.8,275.1 426.4,50.0 470.9,50.0 515.5,50.0 560.0,50.0" fill="none" stroke="#0072B2" stroke-width="2" stroke-linejoin="round"/></g>
+<g><title>fair work</title><polyline points="70.0,50.0 114.5,50.0 159.1,50.0 203.6,50.0 248.2,50.0 292.7,50.0 337.3,50.0 381.8,50.0 426.4,50.0 470.9,50.0 515.5,50.0 560.0,50.0" fill="none" stroke="#009E73" stroke-width="3" stroke-linejoin="round"/></g>
+<line x1="580.0" x2="608.0" y1="60.0" y2="60.0" stroke="#E69F00" stroke-width="2" stroke-dasharray="9 3 2 3"/><text x="616.0" y="64.0" fill="#1a1a1a">none</text>
+<line x1="580.0" x2="608.0" y1="84.0" y2="84.0" stroke="#56B4E9" stroke-width="2" stroke-dasharray="2 3"/><text x="616.0" y="88.0" fill="#1a1a1a">shared rate</text>
+<line x1="580.0" x2="608.0" y1="108.0" y2="108.0" stroke="#CC79A7" stroke-width="2" stroke-dasharray="5 3"/><text x="616.0" y="112.0" fill="#1a1a1a">gradient2</text>
+<line x1="580.0" x2="608.0" y1="132.0" y2="132.0" stroke="#0072B2" stroke-width="2"/><text x="616.0" y="136.0" fill="#1a1a1a">codel</text>
+<line x1="580.0" x2="608.0" y1="156.0" y2="156.0" stroke="#009E73" stroke-width="3"/><text x="616.0" y="160.0" fill="#1a1a1a">fair work</text>
+</svg>
