@@ -262,6 +262,23 @@ pub fn facts(inputs: &Inputs) -> Facts {
         put("ov.gap_pp", f(gap, 1));
     }
 
+    if let Some(r) = &inputs.fairness {
+        put("fair.tenants", r.tenants.to_string());
+        if let Some((gap, _)) = crate::report_fairness::sim_gap(r) {
+            put("fair.gap_pp", f(gap, 1));
+        }
+        for sc in &r.scenarios {
+            for row in &sc.rows {
+                let a = row.best();
+                let k = format!("fair.{}.{}", sc.name, row.policy);
+                put(&format!("{k}.goodput"), f(a.goodput_pct.mean, 0));
+                put(&format!("{k}.share"), f(a.worst_share_pct.mean, 0));
+                put(&format!("{k}.served"), f(a.watched_ok_pct.mean, 0));
+                put(&format!("{k}.p99_ms"), f(a.watched_p99_ms.mean, 0));
+            }
+        }
+    }
+
     if let Some(l) = &inputs.llm {
         put("llm.tenants", l.tenants.to_string());
         put("llm.citation", l.citation.clone());

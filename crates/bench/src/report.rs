@@ -4,12 +4,14 @@
 //! each section names the machine and commit it was measured on.
 
 use crate::cluster::ClusterResults;
+use crate::fairness::FairnessResults;
 use crate::llm::LlmResults;
 use crate::local::{ACCURACY_KEYS, ACCURACY_LIMIT, Scenario, TENANTS};
 use crate::machine::Machine;
 use crate::overload::{Agg, OverloadResults, Row as OverloadRow};
 use crate::real_strategies::RealStrategyResults;
 use crate::real_traffic::TraceResults;
+use crate::report_fairness;
 use crate::results::{LocalResults, MemoryResults, StrategyResults};
 use crate::stats::Summary;
 use crate::strategies::{self, OUTAGE, SKEW_MS, StrategyRow};
@@ -38,6 +40,8 @@ pub struct Inputs {
     pub real_strategies: Option<RealStrategyResults>,
     /// `overload.json`.
     pub overload: Option<OverloadResults>,
+    /// `fairness.json`.
+    pub fairness: Option<FairnessResults>,
     /// `llm.json`.
     pub llm: Option<LlmResults>,
 }
@@ -72,6 +76,9 @@ pub fn charts(inputs: &Inputs) -> Vec<(String, String)> {
     let mut out = pareto_charts(inputs);
     if let Some(o) = &inputs.overload {
         out.extend(overload_charts(o));
+    }
+    if let Some(f) = &inputs.fairness {
+        out.extend(report_fairness::chart(f));
     }
     if let Some(l) = &inputs.llm {
         out.extend(llm_chart(l));
@@ -292,6 +299,9 @@ pub fn results_md(inputs: &Inputs) -> String {
     if let Some(o) = &inputs.overload {
         md.push_str(&machine_line("Overload", &o.machine));
     }
+    if let Some(f) = &inputs.fairness {
+        md.push_str(&machine_line("Overload with tenants", &f.machine));
+    }
     if let Some(l) = &inputs.llm {
         md.push_str(&machine_line("LLM tokens", &l.machine));
     }
@@ -309,6 +319,7 @@ pub fn results_md(inputs: &Inputs) -> String {
         ("traces.json", inputs.traces.is_none()),
         ("real_strategies.json", inputs.real_strategies.is_none()),
         ("overload.json", inputs.overload.is_none()),
+        ("fairness.json", inputs.fairness.is_none()),
         ("llm.json", inputs.llm.is_none()),
     ]
     .iter()
@@ -340,6 +351,9 @@ pub fn results_md(inputs: &Inputs) -> String {
     }
     if let Some(o) = &inputs.overload {
         overload_section(&mut md, o);
+    }
+    if let Some(f) = &inputs.fairness {
+        report_fairness::section(&mut md, f);
     }
     if let Some(l) = &inputs.llm {
         llm_section(&mut md, l);
@@ -896,7 +910,7 @@ fn llm_section(md: &mut String, l: &LlmResults) {
     }
 }
 
-fn capitalise(s: &str) -> String {
+pub(crate) fn capitalise(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
@@ -1341,6 +1355,9 @@ pub fn readme_block(inputs: &Inputs) -> String {
             );
         }
     }
+    if let Some(f) = &inputs.fairness {
+        report_fairness::readme_line(&mut md, f);
+    }
     if let Some(l) = &inputs.llm
         && let Some(a) = l.scenarios.iter().find(|s| s.name == "azure_2023")
     {
@@ -1426,7 +1443,7 @@ mod tests {
     #[test]
     fn empty_inputs_say_nothing_was_measured() {
         let md = results_md(&Inputs::default());
-        assert!(md.contains("Not measured yet: local.json, memory.json, cluster.json, strategies.json, traces.json, real_strategies.json, overload.json, llm.json"));
+        assert!(md.contains("Not measured yet: local.json, memory.json, cluster.json, strategies.json, traces.json, real_strategies.json, overload.json, fairness.json, llm.json"));
         assert!(readme_block(&Inputs::default()).contains("No results yet"));
     }
 }

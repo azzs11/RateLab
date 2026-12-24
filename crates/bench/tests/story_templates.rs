@@ -15,6 +15,7 @@ fn committed() -> Inputs {
         traces: read_json(&dir.join("traces.json")).unwrap(),
         real_strategies: read_json(&dir.join("real_strategies.json")).unwrap(),
         overload: read_json(&dir.join("overload.json")).unwrap(),
+        fairness: read_json(&dir.join("fairness.json")).unwrap(),
         llm: read_json(&dir.join("llm.json")).unwrap(),
     }
 }

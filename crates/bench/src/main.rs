@@ -7,6 +7,8 @@
 //!   requests, simulated and on the real layer → `results/llm.json`
 //! - `overload`: concurrency limits in front of a backend with limited capacity, simulated
 //!   and on the real Tower layer → `results/overload.json`
+//! - `fairness`: the same with ten tenants, plus rate limits and fair queues →
+//!   `results/fairness.json`
 //! - `report`: `results/*.json` → `results/RESULTS.md` and the README's results table
 //! - `machine`: print this machine's description
 //!
@@ -76,6 +78,19 @@ enum Command {
         #[arg(long, default_value = "results/overload.json")]
         out: PathBuf,
     },
+    /// Rate limits, concurrency limits and fair queues when ten tenants share a backend,
+    /// in the simulator and on the real layers (in real time: about 3 minutes).
+    Fairness {
+        /// Short runs and one seed, for checking the pipeline.
+        #[arg(long)]
+        quick: bool,
+        /// Skip the real-time runs.
+        #[arg(long)]
+        sim_only: bool,
+        /// Output file.
+        #[arg(long, default_value = "results/fairness.json")]
+        out: PathBuf,
+    },
     /// Replay a public request log (downloaded into memory, never saved) through every
     /// algorithm and strategy.
     Traces {
@@ -127,6 +142,11 @@ fn main() -> anyhow::Result<()> {
             sim_only,
             out,
         } => run_overload(quick, sim_only, &out),
+        Command::Fairness {
+            quick,
+            sim_only,
+            out,
+        } => run_fairness(quick, sim_only, &out),
         Command::Report { dir, readme } => run_report(&dir, &readme),
         Command::Facts { dir } => {
             for (k, v) in bench::story::facts(&load_inputs(&dir)?) {
@@ -308,6 +328,34 @@ fn run_overload(quick: bool, sim_only: bool, out: &std::path::Path) -> anyhow::R
     Ok(())
 }
 
+fn run_fairness(quick: bool, sim_only: bool, out: &std::path::Path) -> anyhow::Result<()> {
+    use bench::fairness::{self, FairnessResults, FairnessSize};
+    use bench::overload::{DEADLINE_MS, SERVICE_MS, WORKERS};
+    let size = if quick {
+        FairnessSize::quick()
+    } else {
+        FairnessSize::full()
+    };
+    let started = Instant::now();
+    let step = |name: &str| eprintln!("[{:>6.1} s] {name}", started.elapsed().as_secs_f64());
+    let scenarios = fairness::run(&size, !sim_only, step);
+    write_json(
+        out,
+        &FairnessResults {
+            schema: SCHEMA,
+            machine: Machine::detect(),
+            size,
+            workers: WORKERS,
+            tenants: fairness::TENANTS,
+            service_ms: SERVICE_MS,
+            deadline_ms: DEADLINE_MS,
+            scenarios,
+        },
+    )?;
+    step(&format!("wrote {}", out.display()));
+    Ok(())
+}
+
 fn run_traces(quick: bool, out: &std::path::Path) -> anyhow::Result<()> {
     use bench::real_traffic::{self, TARGET_BLOCKED_PCT, TraceResults, WINDOW_SECS};
     use bench::traces::{self, NASA_KSC_1995, TraceInfo};
@@ -384,6 +432,7 @@ fn load_inputs(dir: &std::path::Path) -> anyhow::Result<Inputs> {
         traces: read_json(&dir.join("traces.json"))?,
         real_strategies: read_json(&dir.join("real_strategies.json"))?,
         overload: read_json(&dir.join("overload.json"))?,
+        fairness: read_json(&dir.join("fairness.json"))?,
         llm: read_json(&dir.join("llm.json"))?,
     })
 }

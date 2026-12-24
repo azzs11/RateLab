@@ -135,7 +135,6 @@ pub async fn real_run(
     requests: &[Request],
     limit: Option<Concurrency>,
 ) -> Vec<Served> {
-    use tower::ServiceExt;
     let backend = CapacityBackend::new(config.workers_at(Nanos(0)));
     let mut app = work_router(Arc::clone(&backend), config.deadline);
     if let Some(c) = limit {
@@ -143,9 +142,21 @@ pub async fn real_run(
             ConcurrencyLimiter::new(c),
         )));
     }
+    drive(&app, &backend, config, requests).await
+}
+
+/// Sends `requests` to `app` at their times, each as its tenant's caller, and changes
+/// the workers of `backend` on schedule.
+pub(crate) async fn drive(
+    app: &axum::Router,
+    backend: &Arc<CapacityBackend>,
+    config: &OverloadConfig,
+    requests: &[Request],
+) -> Vec<Served> {
+    use tower::ServiceExt;
     let start = tokio::time::Instant::now();
     for &(at, n) in config.workers.iter().skip(1) {
-        let b = Arc::clone(&backend);
+        let b = Arc::clone(backend);
         tokio::spawn(async move {
             tokio::time::sleep_until(start + at).await;
             b.set_workers(n);
@@ -155,10 +166,11 @@ pub async fn real_run(
     for r in requests {
         tokio::time::sleep_until(start + Duration::from_nanos(r.at.0)).await;
         let app = app.clone();
-        let (at, us) = (r.at, r.service.as_micros());
+        let (at, us, tenant) = (r.at, r.service.as_micros(), r.tenant);
         handles.push(tokio::spawn(async move {
             let request = axum::http::Request::get("/work")
                 .header(WORK_HEADER, us.to_string())
+                .header("x-api-key", tenant.to_string())
                 .body(axum::body::Body::empty())
                 .unwrap_or_default();
             let sent = tokio::time::Instant::now();
@@ -179,7 +191,7 @@ pub async fn real_run(
                 latency,
                 status: match status {
                     200 => Status::Ok,
-                    503 => Status::Shed,
+                    429 | 503 => Status::Shed,
                     _ => Status::Timeout,
                 },
                 limit,
